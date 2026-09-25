@@ -117,6 +117,11 @@ struct ExportView: View {
     // Save-to-Files document export
     @State private var exportFileURL: URL? = nil
     @State private var showDocumentExport = false
+    /// Set just before a CSV export runs, so the finished file goes to the Files
+    /// save dialog instead of the share sheet. The share sheet a CSV lands in
+    /// offers AirDrop and Messages but no "Save to Files", which left the only
+    /// route to disk as Copy-then-paste.
+    @State private var csvToFiles = false
 
 
     private var headers: ExportHeaders { useQuickBooksHeaders ? .quickBooks : ExportHeaders() }
@@ -154,6 +159,19 @@ struct ExportView: View {
                     } label: {
                         Label(useQuickBooksHeaders ? "Export QuickBooks CSV" : "Export CSV",
                               systemImage: "tablecells")
+                    }
+                    .disabled(currentEntries.isEmpty || selectedClient.live == nil)
+
+                    Button {
+                        csvToFiles = true
+                        switch mode {
+                        case .singleMonth: exportSingleMonth()
+                        case .multiMonth:  exportMultiMonth()
+                        case .dateRange:   exportRange()
+                        }
+                    } label: {
+                        Label(useQuickBooksHeaders ? "Save QuickBooks CSV to Files" : "Save CSV to Files",
+                              systemImage: "folder")
                     }
                     .disabled(currentEntries.isEmpty || selectedClient.live == nil)
 
@@ -270,7 +288,7 @@ struct ExportView: View {
                         Text("No entries in selection.").foregroundStyle(.secondary)
                     } else {
                         let totalHours = entries.reduce(0.0) { $0 + $1.hours }
-                        let totalAmount = entries.reduce(0.0) { $0 + ($1.hours * $1.rate) }
+                        let totalAmount = entries.reduce(0.0) { $0 + $1.billableAmount }
                         HStack { Text("Items");  Spacer(); Text("\(entries.count)") }
                         HStack { Text("Hours");  Spacer(); Text(totalHours, format: .number.precision(.fractionLength(2))) }
                         HStack {
@@ -541,6 +559,19 @@ struct ExportView: View {
         return applyingServiceFilter(base)
     }
 
+    /// Hands finished CSVs to the Files picker when "Save to Files" was tapped,
+    /// and to the share sheet otherwise. The Files picker exports one document,
+    /// so a multi-month run (one CSV per month) always uses the share sheet.
+    private func deliverCSV(_ urls: [URL]) {
+        if csvToFiles, urls.count == 1 {
+            exportFileURL = urls[0]
+            showDocumentExport = true
+        } else {
+            sharePayload = SharePayload(items: urls)
+        }
+        csvToFiles = false
+    }
+
     // MARK: - CSV Exports (also create Invoice records) + include notes
 
     private func exportSingleMonth() {
@@ -549,22 +580,32 @@ struct ExportView: View {
 
         withNotesTemporarilyAppended(to: includeNotes ? entries : []) {
             if useQuickBooksHeaders {
-                let url = CSVExporter.exportQuickBooksSingleInvoice(entries: entries, client: c, terms: "Due on receipt", invoiceDate: Date())
-                sharePayload = SharePayload(items: [url])
+                // Take the number here rather than letting the exporter take it
+                // silently: it is spent either way, and the record has to keep it
+                // or the app's invoice list disagrees with the CSV that went out.
+                let invNo = InvoiceNumberManager.nextAndAdvance()
+                let url = CSVExporter.exportQuickBooksSingleInvoice(entries: entries, client: c, terms: "Due on receipt", invoiceDate: Date(), forceInvoiceNo: invNo)
+                deliverCSV([url])
 
                 let title = uniqueInvoiceTitle(base: "\(monthStart.yearMonthLabel) Invoice", for: c)
-                let inv = Invoice(title: title, number: nil, client: c)
+                let inv = Invoice(title: title, number: invNo, client: c)
+                // ctx.insert first: wiring a relationship on a model that is not in the
+                // context yet trips a SwiftData assertion (see ExportView crash 9/25).
+                ctx.insert(inv)
                 inv.entriesList.append(contentsOf: entries)
-                ctx.insert(inv); try? ctx.save()
+                try? ctx.save()
             } else {
                 let name = "\(c.name)_\(monthStart.yearMonthLabel)"
                 let url = CSVExporter.export(entries: entries, fileName: name, headers: headers)
-                sharePayload = SharePayload(items: [url])
+                deliverCSV([url])
 
                 let title = uniqueInvoiceTitle(base: "\(monthStart.yearMonthLabel) Invoice", for: c)
                 let inv = Invoice(title: title, number: nil, client: c)
+                // ctx.insert first: wiring a relationship on a model that is not in the
+                // context yet trips a SwiftData assertion (see ExportView crash 9/25).
+                ctx.insert(inv)
                 inv.entriesList.append(contentsOf: entries)
-                ctx.insert(inv); try? ctx.save()
+                try? ctx.save()
             }
         }
     }
@@ -584,16 +625,19 @@ struct ExportView: View {
                 var urls: [URL] = []
                 for m in months {
                     let monthEntries = (groups[m] ?? []).sorted { $0.serviceDate < $1.serviceDate }
-                    let url = CSVExporter.exportQuickBooksSingleInvoice(entries: monthEntries, client: c, terms: "Due on receipt", invoiceDate: Date())
+                    let invNo = InvoiceNumberManager.nextAndAdvance()
+                    let url = CSVExporter.exportQuickBooksSingleInvoice(entries: monthEntries, client: c, terms: "Due on receipt", invoiceDate: Date(), forceInvoiceNo: invNo)
                     urls.append(url)
 
                     let title = uniqueInvoiceTitle(base: "\(m.yearMonthLabel) Invoice", for: c)
-                    let inv = Invoice(title: title, number: nil, client: c)
-                    inv.entriesList.append(contentsOf: monthEntries)
+                    let inv = Invoice(title: title, number: invNo, client: c)
+                    // ctx.insert first: wiring a relationship on a model that is not in the
+                    // context yet trips a SwiftData assertion (see ExportView crash 9/25).
                     ctx.insert(inv)
+                    inv.entriesList.append(contentsOf: monthEntries)
                 }
                 try? ctx.save()
-                sharePayload = SharePayload(items: urls)
+                deliverCSV(urls)
             } else {
                 let months = Calendar.current.monthsBetween(start: monthStart, end: monthEnd)
                 var urls: [URL] = []
@@ -606,11 +650,13 @@ struct ExportView: View {
 
                     let title = uniqueInvoiceTitle(base: "\(m.yearMonthLabel) Invoice", for: c)
                     let inv = Invoice(title: title, number: nil, client: c)
-                    inv.entriesList.append(contentsOf: monthEntries)
+                    // ctx.insert first: wiring a relationship on a model that is not in the
+                    // context yet trips a SwiftData assertion (see ExportView crash 9/25).
                     ctx.insert(inv)
+                    inv.entriesList.append(contentsOf: monthEntries)
                 }
                 try? ctx.save()
-                sharePayload = SharePayload(items: urls)
+                deliverCSV(urls)
             }
         }
     }
@@ -621,25 +667,32 @@ struct ExportView: View {
 
         withNotesTemporarilyAppended(to: includeNotes ? entries : []) {
             if useQuickBooksHeaders {
-                let url = CSVExporter.exportQuickBooksSingleInvoice(entries: entries, client: c, terms: "Due on receipt", invoiceDate: Date())
-                sharePayload = SharePayload(items: [url])
+                let invNo = InvoiceNumberManager.nextAndAdvance()
+                let url = CSVExporter.exportQuickBooksSingleInvoice(entries: entries, client: c, terms: "Due on receipt", invoiceDate: Date(), forceInvoiceNo: invNo)
+                deliverCSV([url])
 
                 let base = "\(min(rangeStart, rangeEnd).yearMonthDay) to \(max(rangeStart, rangeEnd).yearMonthDay) Invoice"
                 let title = uniqueInvoiceTitle(base: base, for: c)
-                let inv = Invoice(title: title, number: nil, client: c)
+                let inv = Invoice(title: title, number: invNo, client: c)
+                // ctx.insert first: wiring a relationship on a model that is not in the
+                // context yet trips a SwiftData assertion (see ExportView crash 9/25).
+                ctx.insert(inv)
                 inv.entriesList.append(contentsOf: entries)
-                ctx.insert(inv); try? ctx.save()
+                try? ctx.save()
             } else {
                 let start = min(rangeStart, rangeEnd).yearMonthDay
                 let end   = max(rangeStart, rangeEnd).yearMonthDay
                 let name = "\(c.name)_\(start)_to_\(end)"
                 let url = CSVExporter.export(entries: entries, fileName: name, headers: headers)
-                sharePayload = SharePayload(items: [url])
+                deliverCSV([url])
 
                 let title = uniqueInvoiceTitle(base: "\(start) to \(end) Invoice", for: c)
                 let inv = Invoice(title: title, number: nil, client: c)
+                // ctx.insert first: wiring a relationship on a model that is not in the
+                // context yet trips a SwiftData assertion (see ExportView crash 9/25).
+                ctx.insert(inv)
                 inv.entriesList.append(contentsOf: entries)
-                ctx.insert(inv); try? ctx.save()
+                try? ctx.save()
             }
         }
     }
@@ -666,8 +719,10 @@ struct ExportView: View {
         let invNo = InvoiceNumberManager.nextAndAdvance()
 
         let inv = Invoice(title: title, number: invNo, client: c)
-        inv.entriesList.append(contentsOf: entries)
+        // ctx.insert first: wiring a relationship on a model that is not in the
+        // context yet trips a SwiftData assertion (see ExportView crash 9/25).
         ctx.insert(inv)
+        inv.entriesList.append(contentsOf: entries)
         try? ctx.save()
 
         // Generate PDF
