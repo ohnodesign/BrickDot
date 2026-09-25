@@ -7,7 +7,7 @@ struct SharedStatPill: View {
 
     private var currencyCode: String { Locale.current.currency?.identifier ?? "USD" }
     private var totalHours: Double { entries.reduce(0) { $0 + $1.hours } }
-    private var totalAmount: Double { entries.reduce(0) { $0 + ($1.hours * $1.rate) } }
+    private var totalAmount: Double { entries.reduce(0) { $0 + $1.billableAmount } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {

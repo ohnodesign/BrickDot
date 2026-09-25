@@ -182,20 +182,30 @@ enum InvoicePDFRenderer {
 
                 // Truncate description to fit
                 let descMaxW = colQty - colDesc - 8
-                let desc = CSVExporter.descriptionWithSubtasks(e)
+                // An expense on a line is real money and the app's totals have
+                // always counted it; it used to be left off the printed invoice.
+                // It stays on the same row, named in the description so the
+                // client can see what the charge is.
+                var desc = CSVExporter.descriptionWithSubtasks(e)
+                if e.expenseTotal > 0 {
+                    desc += e.hours > 0
+                        ? " (incl. \(String(format: "%.2f", e.expenseTotal)) expenses)"
+                        : " (expenses)"
+                }
                 drawTextTruncated(desc, at: CGPoint(x: colDesc, y: rY), maxWidth: descMaxW, font: rowFont, color: .darkGray)
 
                 let qtyStr = e.hours > 0 ? formatQty(e.hours) : ""
                 drawTextRight(qtyStr, rightEdge: colRate - 8, y: rY, font: rowFont, color: .black)
-                drawTextRight(String(format: "%.2f", e.rate), rightEdge: colAmount - 8, y: rY, font: rowFont, color: .black)
-                drawTextRight(String(format: "%.2f", e.hours * e.rate), rightEdge: pageWidth - margin - 6, y: rY, font: rowBoldFont, color: .black)
+                let rateStr = e.hours > 0 ? String(format: "%.2f", e.rate) : ""
+                drawTextRight(rateStr, rightEdge: colAmount - 8, y: rY, font: rowFont, color: .black)
+                drawTextRight(String(format: "%.2f", e.hours * e.rate + e.expenseTotal), rightEdge: pageWidth - margin - 6, y: rY, font: rowBoldFont, color: .black)
                 y += rowH
             }
 
             // ── Totals ──
             y += 12
             let totalHours = entries.reduce(0.0) { $0 + $1.hours }
-            let totalAmount = entries.reduce(0.0) { $0 + ($1.hours * $1.rate) }
+            let totalAmount = entries.reduce(0.0) { $0 + ($1.hours * $1.rate) + $1.expenseTotal }
 
             // Divider line
             UIColor.gray.setStroke()

@@ -44,7 +44,7 @@ struct AgendaExporter {
                 for e in items {
                     let hours = String(format: "%.2f", e.hours)
                     let rate  = String(format: "%.2f", e.rate)
-                    let amount = String(format: "%.2f", e.hours * e.rate)
+                    let amount = String(format: "%.2f", e.billableAmount)
                     let cols: [String] = [
                         escape(clientName),
                         "In Progress",

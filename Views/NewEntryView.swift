@@ -258,7 +258,7 @@ struct NewEntryView: View {
                 HStack {
                     Text("Total")
                     Spacer()
-                    Text(hours * rate, format: .currency(code: Locale.current.currency?.identifier ?? "USD"))
+                    Text(hours * rate + computedExpenseTotal, format: .currency(code: Locale.current.currency?.identifier ?? "USD"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }

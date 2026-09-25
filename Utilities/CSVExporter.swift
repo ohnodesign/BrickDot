@@ -69,7 +69,7 @@ struct CSVExporter {
             case "Rate":
                 return String(format: "%.2f", e.rate)
             case "Amount":
-                return String(format: "%.2f", e.hours * e.rate)
+                return String(format: "%.2f", e.hours * e.rate + e.expenseTotal)
             default:
                 return ""
             }
@@ -145,26 +145,43 @@ struct CSVExporter {
                 qty = formatted
             }
 
-            let rate = String(format: "%.2f", e.rate)
-            let amount = String(format: "%.2f", e.hours * e.rate)
             let billingDate = e.billOnCompletion ? (e.completedAt ?? e.serviceDate) : e.serviceDate
             let serviceDate = qbDF.string(from: billingDate)
+            let description = descriptionWithSubtasks(e)
+            let expense = e.expenseTotal
 
-            let cols: [String] = [
-                escapeQB(invNo),                          // *InvoiceNo
-                escapeQB(client.name),                    // *Customer
-                invDateStr,                               // *InvoiceDate
-                dueStr,                                   // *DueDate
-                escapeQB(terms),                          // Terms
-                escapeQB(e.service),                      // Item(Product/Service)
-                escapeQB(descriptionWithSubtasks(e)),     // ItemDescription
-                qty,                                      // ItemQuantity
-                rate,                                     // ItemRate
-                amount,                                   // *ItemAmount
-                "N",                                      // Taxable
-                serviceDate                               // Service Date
-            ]
-            rows.append(cols.joined(separator: ","))
+            func row(_ item: String, _ desc: String, _ q: String, _ rate: Double, _ amount: Double) -> String {
+                let cols: [String] = [
+                    escapeQB(invNo),                          // *InvoiceNo
+                    escapeQB(client.name),                    // *Customer
+                    invDateStr,                               // *InvoiceDate
+                    dueStr,                                   // *DueDate
+                    escapeQB(terms),                          // Terms
+                    escapeQB(item),                           // Item(Product/Service)
+                    escapeQB(desc),                           // ItemDescription
+                    q,                                        // ItemQuantity
+                    String(format: "%.2f", rate),             // ItemRate
+                    String(format: "%.2f", amount),           // *ItemAmount
+                    "N",                                      // Taxable
+                    serviceDate                               // Service Date
+                ]
+                return cols.joined(separator: ",")
+            }
+
+            // An expense — ad spend, printing, a licence — is money owed just as
+            // much as an hour is, and the app's own totals have always counted
+            // it. It used to be dropped here, so a pass-through cost left the
+            // app saying one number and the invoice saying another. It now gets
+            // its own line: quantity 1 at the expense total, which is how these
+            // already read on the invoices QuickBooks has taken.
+            if expense == 0 {
+                rows.append(row(e.service, description, qty, e.rate, e.hours * e.rate))
+            } else if e.hours == 0 {
+                rows.append(row(e.service, description, "1", expense, expense))
+            } else {
+                rows.append(row(e.service, description, qty, e.rate, e.hours * e.rate))
+                rows.append(row(e.service, description + " \u{2014} expenses", "1", expense, expense))
+            }
         }
 
         let name = fileName ?? "\(client.name)_Invoice_\(invNo)"

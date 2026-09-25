@@ -556,7 +556,7 @@ private struct RecentEntryRowWithInvoiceDot: View {
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 3) {
-                Text(entry.hours * entry.rate,
+                Text(entry.billableAmount,
                      format: .currency(code: Locale.current.currency?.identifier ?? "USD"))
                     .font(.subheadline)
                 if entry.hours > 0 {
@@ -574,7 +574,7 @@ private struct RecentEntryRowWithInvoiceDot: View {
 private struct InvoiceRow: View {
     let invoice: Invoice
     private var totalAmount: Double {
-        invoice.entriesList.reduce(0) { $0 + ($1.hours * $1.rate) }
+        invoice.entriesList.reduce(0) { $0 + $1.billableAmount }
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {

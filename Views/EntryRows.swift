@@ -203,7 +203,7 @@ struct SharedEntryRow: View {
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 3) {
-                Text(entry.hours * entry.rate,
+                Text(entry.billableAmount,
                      format: .currency(code: Locale.current.currency?.identifier ?? "USD"))
                     .font(.subheadline)
                 if entry.hours > 0 {

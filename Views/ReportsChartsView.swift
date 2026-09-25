@@ -111,7 +111,7 @@ struct RevenueChartView: View {
     }
 
     private var totalRevenue: Double {
-        filteredEntries.reduce(0) { $0 + ($1.hours * $1.rate) }
+        filteredEntries.reduce(0) { $0 + $1.billableAmount }
     }
 
     private var bucketData: [TimeBucket] {
@@ -139,7 +139,7 @@ struct RevenueChartView: View {
             let amount = entries.filter { e in
                 let d = e.completedAt ?? e.serviceDate
                 return d >= day && d <= dayEnd
-            }.reduce(0.0) { $0 + ($1.hours * $1.rate) }
+            }.reduce(0.0) { $0 + $1.billableAmount }
             buckets.append(TimeBucket(id: day, label: df.string(from: day), amount: amount))
             guard let next = cal.date(byAdding: .day, value: 1, to: day) else { break }
             day = next
@@ -157,7 +157,7 @@ struct RevenueChartView: View {
             let amount = entries.filter { e in
                 let d = e.completedAt ?? e.serviceDate
                 return d >= weekStart && d <= weekEnd.endOfDay
-            }.reduce(0.0) { $0 + ($1.hours * $1.rate) }
+            }.reduce(0.0) { $0 + $1.billableAmount }
             buckets.append(TimeBucket(id: weekStart, label: df.string(from: weekStart), amount: amount))
             guard let next = cal.date(byAdding: .weekOfYear, value: 1, to: weekStart) else { break }
             weekStart = next
@@ -175,7 +175,7 @@ struct RevenueChartView: View {
             let amount = entries.filter { e in
                 let d = e.completedAt ?? e.serviceDate
                 return d >= monthStart && d <= monthEnd
-            }.reduce(0.0) { $0 + ($1.hours * $1.rate) }
+            }.reduce(0.0) { $0 + $1.billableAmount }
             buckets.append(TimeBucket(id: monthStart, label: df.string(from: monthStart), amount: amount))
             guard let next = cal.date(byAdding: .month, value: 1, to: monthStart) else { break }
             monthStart = next

@@ -85,15 +85,34 @@ enum CoachToolExecutor {
             }
             let hours = minutes / 60
             let when = call.string("date").flatMap(CoachToolFormat.parseDate) ?? Date()
+            let hadLogs = !e.timeLogsList.isEmpty
             let log = TimeLog(addedAt: when, hours: hours, note: call.string("note") ?? "", entry: e)
             context.insert(log)
             e.timeLogsList.append(log)
             e.hours += hours
-            // An explicit date means the work happened that day, so move the
-            // entry with it — otherwise it lands in the wrong week on reports.
-            if call.string("date") != nil { e.serviceDate = when }
+
+            // Whether a dated log moves the entry depends on what the entry is.
+            //
+            // For a one-sitting task, a date means "this happened that day" and
+            // the entry should follow, or it lands in the wrong week on reports.
+            // For a job worked across several days — the common case, and how
+            // the dated folders on disk are organised — dragging the entry to
+            // each new day would carry every earlier hour with it, and a project
+            // straddling the end of a month would invoice in the wrong one.
+            //
+            // So: move it while the entry is still a single session, leave it
+            // anchored once time has accumulated across days. `moveServiceDate`
+            // overrides in either direction.
+            let dated = call.string("date") != nil
+            let move = call.bool("moveServiceDate") ?? (dated && !hadLogs)
+            if move, dated { e.serviceDate = when }
+
             e.markModified()
-            return "Logged \(CoachToolFormat.duration(minutes)) to \"\(CoachToolFormat.name(e))\" on \(CoachToolFormat.day(when)). Task total is now \(CoachToolFormat.duration(e.hours * 60))."
+            var spanNote = ""
+            if !move, dated, !Calendar.current.isDate(when, equalTo: e.serviceDate, toGranularity: .month) {
+                spanNote = " Note: this log is in a different month from the task's service date (\(CoachToolFormat.day(e.serviceDate))), which is the date it will invoice under."
+            }
+            return "Logged \(CoachToolFormat.duration(minutes)) to \"\(CoachToolFormat.name(e))\" on \(CoachToolFormat.day(when)). Task total is now \(CoachToolFormat.duration(e.hours * 60)).\(spanNote)"
 
         case "addSubtask":
             guard let e = resolver.entry(call.string("taskId") ?? "") else { return notFoundID }
@@ -136,17 +155,29 @@ enum CoachToolExecutor {
             guard !detail.isEmpty else { return "A task needs a description." }
             let status = call.string("status").flatMap(CoachToolFormat.statusFrom) ?? .todo
             let minutes = call.double("minutes") ?? 0
+            // An explicit service date is the date every billing view and export
+            // reads, so back-filled work has to be able to set it at creation —
+            // logging time afterwards to drag the date across is a workaround
+            // that leaves a spurious time log behind.
+            let serviceDate = call.string("serviceDate").flatMap(CoachToolFormat.parseDate) ?? Date()
+            let rate = call.double("rate") ?? (client.rate > 0 ? client.rate : Constants.defaultRate)
             let entry = Entry(
-                serviceDate: Date(),
+                serviceDate: serviceDate,
                 service: call.string("service") ?? Constants.services.first ?? "",
                 detail: detail,
                 hours: minutes / 60,
-                rate: client.rate > 0 ? client.rate : Constants.defaultRate,
+                rate: rate,
                 client: client,
                 status: status,
-                completedAt: status == .done ? Date() : nil,
+                completedAt: status == .done ? serviceDate : nil,
+                notes: call.string("notes") ?? "",
                 dueDate: call.string("dueDate").flatMap(CoachToolFormat.parseDate)
             )
+            if let expense = call.double("expenseAmount") {
+                entry.expenseAmount = expense
+                entry.expenseMarkup = call.double("expenseMarkup") ?? 0
+                entry.expenseMarkupIsPercent = call.bool("expenseMarkupIsPercent") ?? true
+            }
             // A task created without a stated status is an unreviewed note, which
             // is exactly what Quick Capture is for — it gets a badge and its own
             // section rather than sinking into the general list. Naming a status
@@ -155,7 +186,7 @@ enum CoachToolExecutor {
             entry.isQuickAdd = call.bool("quickCapture") ?? (call.string("status") == nil)
             context.insert(entry)
             if minutes > 0 {
-                let log = TimeLog(hours: minutes / 60, entry: entry)
+                let log = TimeLog(addedAt: serviceDate, hours: minutes / 60, entry: entry)
                 context.insert(log)
                 entry.timeLogsList.append(log)
             }
@@ -226,7 +257,7 @@ enum CoachToolExecutor {
             invoice.entriesList.append(contentsOf: billable)
 
             let hours = billable.reduce(0.0) { $0 + $1.hours }
-            let amount = billable.reduce(0.0) { $0 + ($1.hours * $1.rate) }
+            let amount = billable.reduce(0.0) { $0 + $1.billableAmount }
             return "Created invoice \(number) for \(client.name) — \(billable.count) item\(billable.count == 1 ? "" : "s"), \(CoachToolFormat.duration(hours * 60)), \(CoachToolFormat.money(amount)). Render the PDF from the Export screen."
 
         case "startTimer":
@@ -273,6 +304,21 @@ enum CoachToolExecutor {
             }
             return "No due date change was specified."
 
+        case "setTaskNotes":
+            let es = resolver.entries(call.stringArray("taskIds"))
+            guard !es.isEmpty else { return "Couldn't find those tasks." }
+            let text = (call.string("notes") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return "No note text was given." }
+            let replace = call.bool("replace") ?? false
+            for e in es {
+                if replace || e.notes.isEmpty {
+                    e.notes = text
+                } else {
+                    e.notes += "\n" + text
+                }
+            }
+            return "\(replace ? "Set" : "Updated") notes on \(label(es))."
+
         case "updateTaskStatus":
             let es = resolver.entries(call.stringArray("taskIds"))
             guard let raw = call.string("status"), let status = CoachToolFormat.statusFrom(raw) else {
@@ -281,6 +327,145 @@ enum CoachToolExecutor {
             guard !es.isEmpty else { return "Couldn't find those tasks." }
             es.forEach { apply(status, to: $0) }
             return "Marked \(label(es)) as \(CoachToolFormat.statusLabel(status))."
+
+        case "updateTask":
+            let es = resolver.entries(call.stringArray("taskIds"))
+            guard !es.isEmpty else { return "Couldn't find those tasks." }
+            if let blocked = invoicedBlock(es, call) { return blocked }
+
+            let newDetail = call.string("description")?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let newService = call.string("service")?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let newRate = call.double("rate")
+            let newHours = call.double("hours")
+            let newDate = call.string("serviceDate").flatMap(CoachToolFormat.parseDate)
+            let newBillOnCompletion = call.bool("billOnCompletion")
+
+            var newClient: Client? = nil
+            if let wanted = call.string("client")?.lowercased(), !wanted.isEmpty {
+                let clients = (try? context.fetch(FetchDescriptor<Client>())) ?? []
+                guard let match = clients.first(where: { $0.name.lowercased() == wanted })
+                        ?? clients.first(where: { $0.name.lowercased().contains(wanted) }) else {
+                    return "No client matching \"\(call.string("client") ?? "")\"."
+                }
+                newClient = match
+            }
+
+            var changed: [String] = []
+            if let v = newDetail, !v.isEmpty { changed.append("renamed to \"\(v)\"") }
+            if let v = newService, !v.isEmpty { changed.append("service \(v)") }
+            if let v = newRate { changed.append("rate \(CoachToolFormat.money(v))") }
+            if let v = newHours { changed.append("hours \(CoachToolFormat.duration(v * 60))") }
+            if let v = newDate { changed.append("service date \(CoachToolFormat.day(v))") }
+            if let v = newClient { changed.append("client \(v.name)") }
+            if let v = newBillOnCompletion { changed.append(v ? "billed on completion" : "billed on service date") }
+            guard !changed.isEmpty else { return "No changes were specified." }
+
+            // Read the label before the loop — a rename would otherwise make the
+            // confirmation say "Updated <new name>: renamed to <new name>".
+            let before = label(es)
+            for e in es {
+                if let v = newDetail, !v.isEmpty { e.detail = v }
+                if let v = newService, !v.isEmpty { e.service = v }
+                if let v = newRate { e.rate = v }
+                if let v = newHours { e.hours = v }
+                if let v = newDate { e.serviceDate = v }
+                if let v = newClient { e.client = v }
+                if let v = newBillOnCompletion { e.billOnCompletion = v }
+                e.markModified()
+            }
+            return "Updated \(before): \(changed.joined(separator: ", "))."
+
+        case "setCompletion":
+            let es = resolver.entries(call.stringArray("taskIds"))
+            guard !es.isEmpty else { return "Couldn't find those tasks." }
+            guard let done = call.bool("done") else {
+                return "Say whether these should be done or not done."
+            }
+            guard done else {
+                for e in es {
+                    e.status = .todo
+                    e.completedAt = nil
+                }
+                return "Reopened \(label(es)) as to do."
+            }
+            let explicit = call.string("completedOn").flatMap(CoachToolFormat.parseDate)
+            let alsoService = call.bool("alsoSetServiceDate") ?? false
+            for e in es {
+                let when = explicit ?? e.serviceDate
+                e.status = .done
+                e.completedAt = when
+                e.timerStartedAt = nil
+                if alsoService, let d = explicit { e.serviceDate = d }
+            }
+            if let d = explicit {
+                return "Marked \(label(es)) done, completed \(CoachToolFormat.day(d))."
+            }
+            return "Marked \(label(es)) done, completed on each task's own service date."
+
+        case "setExpense":
+            let es = resolver.entries(call.stringArray("taskIds"))
+            guard !es.isEmpty else { return "Couldn't find those tasks." }
+            if let blocked = invoicedBlock(es, call) { return blocked }
+            guard let amount = call.double("amount") else { return "No expense amount was given." }
+            let markup = call.double("markup") ?? 0
+            let isPercent = call.bool("markupIsPercent") ?? true
+            for e in es {
+                e.expenseAmount = amount
+                e.expenseMarkup = markup
+                e.expenseMarkupIsPercent = isPercent
+                e.markModified()
+            }
+            if amount == 0 && markup == 0 {
+                return "Cleared the expense on \(label(es))."
+            }
+            let total = isPercent ? amount * (1 + markup / 100) : amount + markup
+            var markupNote = ""
+            if markup != 0 {
+                markupNote = isPercent
+                    ? " plus \(String(format: "%g", markup))% markup"
+                    : " plus \(CoachToolFormat.money(markup)) markup"
+            }
+            return "Set expense on \(label(es)) to \(CoachToolFormat.money(amount))\(markupNote) — \(CoachToolFormat.money(total)) billed."
+
+        case "setQuickCapture":
+            let es = resolver.entries(call.stringArray("taskIds"))
+            guard !es.isEmpty else { return "Couldn't find those tasks." }
+            guard let flag = call.bool("quickCapture") else {
+                return "Say whether these should be Quick Captures or not."
+            }
+            es.forEach { $0.isQuickAdd = flag }
+            return flag
+                ? "Filed \(label(es)) under Quick Captures."
+                : "Cleared the Quick Capture badge on \(label(es))."
+
+        case "updateClient":
+            let wanted = (call.string("client") ?? "").lowercased()
+            let clients = (try? context.fetch(FetchDescriptor<Client>())) ?? []
+            guard !wanted.isEmpty,
+                  let client = clients.first(where: { $0.name.lowercased() == wanted })
+                    ?? clients.first(where: { $0.name.lowercased().contains(wanted) }) else {
+                return "No client matching \"\(call.string("client") ?? "")\"."
+            }
+            var edits: [String] = []
+            if let v = call.string("name")?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !v.isEmpty, v.lowercased() != client.name.lowercased() {
+                if clients.contains(where: { $0.name.lowercased() == v.lowercased() }) {
+                    return "\"\(v)\" is already another client — rename would collide."
+                }
+                client.name = v
+                edits.append("name")
+            }
+            if let v = call.double("rate") { client.rate = v; edits.append("rate \(CoachToolFormat.money(v))") }
+            if let v = call.string("contactName") { client.contactName = v; edits.append("contact") }
+            if let v = call.string("email") { client.email = v; edits.append("email") }
+            if let v = call.string("phone") { client.phone = v; edits.append("phone") }
+            if let v = call.string("businessPhone") { client.businessPhone = v; edits.append("business phone") }
+            if let v = call.string("address") { client.address = v; edits.append("address") }
+            if let v = call.string("shortcode") { client.shortcode = v; edits.append("shortcode \(v)") }
+            guard !edits.isEmpty else { return "No changes were specified." }
+            // A rename has to drop the name cache, which entry rows read through.
+            ClientInfoCache.invalidate()
+            return "Updated \(edits.joined(separator: ", ")) on \(client.name)."
 
         case "bulkUpdate":
             var count = 0
@@ -346,6 +531,25 @@ enum CoachToolExecutor {
         } else {
             e.completedAt = nil
         }
+    }
+
+    /// Work already attached to an invoice has been billed. Rewriting it
+    /// silently leaves the invoice on file and the record disagreeing, which is
+    /// the kind of mismatch nobody finds until a client queries a line — so it
+    /// takes an explicit opt-in rather than happening quietly.
+    private static func invoicedBlock(_ entries: [Entry], _ call: CoachToolCall) -> String? {
+        if call.bool("allowInvoiced") == true { return nil }
+        let billed = entries.filter { $0.invoice != nil }
+        guard !billed.isEmpty else { return nil }
+        let names = billed.map { "\"\(CoachToolFormat.name($0))\"" }.joined(separator: ", ")
+        let numbers = billed.compactMap { e -> String? in
+            guard let i = e.invoice else { return nil }
+            if let n = i.number, !n.isEmpty { return n }
+            return i.title.isEmpty ? nil : i.title
+        }
+        let on = Set(numbers).sorted().joined(separator: ", ")
+        let where_ = on.isEmpty ? "" : " (\(on))"
+        return "\(names) \(billed.count == 1 ? "is" : "are") already on an invoice\(where_). Changing billed work leaves the invoice and the record disagreeing — pass allowInvoiced true if that is really what you want."
     }
 
     private static func label(_ entries: [Entry]) -> String {

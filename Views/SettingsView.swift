@@ -34,6 +34,8 @@ struct SettingsView: View {
 
     @State private var apiKey = AIService.apiKey
 
+    @State private var nextInvoiceNumber = InvoiceNumberManager.current() ?? ""
+
     // Time
     @AppStorage(AppPrefsKey.roundingIncrement)  private var roundingRaw = "min15"
 
@@ -105,6 +107,27 @@ struct SettingsView: View {
             #if targetEnvironment(macCatalyst)
             CoachBridgeSection()
             #endif
+
+            // Invoicing
+            Section {
+                HStack {
+                    Text("Next invoice number")
+                    Spacer()
+                    TextField("2026-0001", text: $nextInvoiceNumber)
+                        .multilineTextAlignment(.trailing)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.characters)
+                        .frame(maxWidth: 160)
+                        .onSubmit(commitInvoiceNumber)
+                }
+                Button("Set") { commitInvoiceNumber() }
+                    .disabled(nextInvoiceNumber.trimmingCharacters(in: .whitespaces).isEmpty
+                              || nextInvoiceNumber == InvoiceNumberManager.current())
+            } header: {
+                Text("Invoicing")
+            } footer: {
+                Text("The number the next exported invoice will use. It advances on its own after each export, keeping the prefix and the digit width — set it here if it ever falls out of step with your books.")
+            }
 
             // Data & Backup
             Section("Data & Backup") {
@@ -194,6 +217,19 @@ struct SettingsView: View {
             alertMessage = error.localizedDescription
             showAlert = true
         }
+    }
+
+    /// Points the sequence at a number the user supplies. The generator is seeded
+    /// once with a placeholder and then only ever advances, so without this there
+    /// is no way to correct it from inside the app when it drifts from the books.
+    private func commitInvoiceNumber() {
+        let trimmed = nextInvoiceNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            nextInvoiceNumber = InvoiceNumberManager.current() ?? ""
+            return
+        }
+        InvoiceNumberManager.overwrite(trimmed)
+        nextInvoiceNumber = trimmed
     }
 
     private func versionString() -> String {

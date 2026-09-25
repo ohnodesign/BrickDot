@@ -235,6 +235,16 @@ the model only learned what happened on the next user message.)
 - **Prompt caching** is on via a top-level `cache_control` breakpoint. In DEBUG,
   every call logs `[Coach] tokens in=… cached_read=… — N¢`.
 
+- **The bridge can edit, not just add.** `updateTask` (description, service,
+  rate, hours, service date, client, `billOnCompletion`), `setCompletion`
+  (done/undone with a settable completion date), `setExpense`, `setQuickCapture`
+  and `updateClient` were added 2026-09-14 so that fixing a record does not mean
+  reaching for the app. Two rules hold them in: **nothing deletes** — no tool
+  removes an entry, a client or an invoice, by design — and anything already
+  attached to an invoice is **refused unless `allowInvoiced: true`** is passed
+  (`CoachToolExecutor.invoicedBlock`), because rewriting billed work leaves the
+  invoice on file and the record disagreeing.
+
 The bridge (`CoachBridge.swift`) is a loopback listener, Mac Catalyst only, off
 by default, guarded by a bearer token, with a read-only mode. `GET /tools`
 serves the real schema so the Node MCP server in `mcp/` mirrors whatever the
@@ -375,6 +385,96 @@ assuming it's current.
 - `EntryStatus.todo.displayLabel` is `"On Deck"` in the UI but the stored
   rawValue is still `"To Do"` — don't assume the two match when reading
   copy or writing tests.
+- **Two different dates decide where an entry appears.** Anything
+  billing-related keys off `serviceDate`: `ExportView` (lines 524/532/540/602),
+  `CSVExporter.export*` month grouping, and `createInvoice`'s `since`/`until`
+  in `CoachToolWriter`. But `SavedSearch.relevantDate` uses
+  `completedAt ?? serviceDate` **for the `.done` category only**. So a done
+  entry with a backdated `serviceDate` invoices in the right month yet
+  disappears from a date search for that month, surfacing under its
+  completion date instead. Bit us on 2026-09-06 backfilling Q1 work.
+- **Marking done stamps `completedAt = Date()`** — today, not the day the work
+  happened (`CoachToolExecutor.apply(_:to:)`, and the same in `EditEntryView`/
+  `EntryListView`). Reverting to any other status clears it back to `nil`.
+  Combined with the pitfall above, marking backfilled work done through
+  `updateTaskStatus` files it under today and hides it from a search for the
+  month it belongs to. **Use `setCompletion` instead** — it defaults
+  `completedAt` to the task's own `serviceDate`, and takes `completedOn` for an
+  explicit date. `updateTaskStatus` is still fine for work finished today.
+  Leaving backfilled work at `to_do` also costs nothing: no export or invoice
+  path filters on status at all, only on client, date range and
+  `invoice == nil`.
+- **The invoice sequence was seeded with a placeholder and had no way back.**
+  `InvoiceNumberManager` keeps one string in UserDefaults, seeded once by
+  `ExportView.onAppear` with a hardcoded `"2025-1001"` and thereafter only ever
+  incremented. `overwrite(_:)` existed but nothing called it, so when the
+  generated series (`2025-1006`) diverged from the real books (`2026-0030`) there
+  was no way to correct it inside the app. Worse, the QuickBooks CSV paths let
+  `CSVExporter` consume a number internally and then saved the Invoice record
+  with `number: nil` — the number was spent, written into the CSV that went to
+  the client, and forgotten by the app. Fixed 2026-09-16: Settings has a "Next
+  invoice number" field wired to `overwrite(_:)`, and the three QuickBooks export
+  paths take the number themselves and store it on the record. The legacy
+  (non-QuickBooks) CSV paths still pass `number: nil` on purpose — they never
+  consume a number, and assigning one would burn the sequence on an export that
+  does not carry it.
+
+- **Re-exporting the same range does not make a second invoice, it moves the
+  first one's entries.** `Entry.invoice` is to-one, so
+  `inv.entriesList.append(contentsOf:)` re-points every entry off whatever
+  invoice held it. Exporting a range three times leaves two empty invoice
+  records and all the line items on the newest. The empties are safe to delete.
+
+- **A CSV has no "Save to Files" in the iOS share sheet.** Handing a .csv to
+  `UIActivityViewController` offers AirDrop, Messages, Notes and Copy but no
+  file destination, so the only route to disk was Copy-then-paste into a folder.
+  The PDF path already avoided this by using `DocumentExportPicker`
+  (`UIDocumentPickerViewController(forExporting:)`). Added 2026-09-16: a "Save
+  CSV to Files" button sets `csvToFiles`, and `deliverCSV(_:)` routes a single
+  finished file to that picker instead of the share sheet. A multi-month run
+  produces one CSV per month and still uses the share sheet, because the
+  document picker exports one document.
+
+- **`addTime` with a date does not always move the entry.** A job worked over
+  several days is one entry with several time logs and one line on the invoice,
+  so dragging `serviceDate` to each new log would carry every earlier hour
+  forward with it — and a job straddling a month end would invoice in the wrong
+  month. `addTime` therefore moves `serviceDate` only while the entry is still a
+  single session (no existing time logs); once time has accumulated the entry
+  stays anchored to where it started. `moveServiceDate` forces it either way,
+  and a log landing outside the entry's own month is called out in the tool
+  result rather than silently resolved — which month such a job bills in is a
+  judgement call. Changed 2026-09-14; before that any dated `addTime` moved the
+  entry unconditionally.
+
+- **An entry's expense is a second charge on the same row.**
+  `expenseAmount` + `expenseMarkup` (percent or flat) make `expenseTotal`, and
+  `Invoice.total`, `getClientSummary` and the reports charts have always added
+  it to `hours * rate`. The QuickBooks CSV and the PDF renderer did not, so a
+  pass-through cost — ad spend, printing, a licence — showed in the app and
+  vanished on the invoice. Fixed 2026-09-14: the CSV gives an expense its own
+  line (quantity 1 at the expense total, matching how ad spend already reads on
+  invoices QuickBooks has accepted), and the PDF names it in the description and
+  counts it in the total.
+
+  That fix was incomplete, and the gap showed up on the first real invoice: the
+  CSV was right while `InvoiceDetailView`, `ClientDetailView`, the entry rows,
+  the home and reports totals and three Coach reader fields still showed
+  `hours * rate` — so a print invoice worth $2,680 displayed as $0.00 in the app
+  meant to check it. The cause was `hours * rate` hand-written in two dozen
+  places. **Use `Entry.billableAmount`** (added 2026-09-16, `hours * rate +
+  expenseTotal`) anywhere money for an entry is rendered or summed; do not write
+  the multiplication out again. Two deliberate exceptions: `CSVExporter` splits a
+  mixed line into a time row and an expense row and needs the halves separately,
+  and `StatsPageView.loggedTodayAmount` values time logs, where an entry-level
+  expense does not belong.
+
+- **`entry.detail` is the client-facing invoice line.** It becomes the
+  `Description` / `ItemDescription` column via
+  `CSVExporter.descriptionWithSubtasks`, so internal markers or batch
+  prefixes in the description end up on the customer's invoice. `entry.notes`
+  is searchable in `SearchView` but is not exported — that is where internal
+  annotation belongs.
 
 ## External Links
 - Support: https://ohnodesign.com/support

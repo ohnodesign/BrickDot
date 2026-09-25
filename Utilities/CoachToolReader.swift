@@ -154,7 +154,7 @@ enum CoachToolReader {
             "created": dayString(e.createdAt),
             "hours_logged": round2(e.hours),
             "rate": e.rate,
-            "amount": round2(e.hours * e.rate),
+            "amount": round2(e.billableAmount),
             "starred": e.isImportant,
             "invoiced": e.invoice != nil,
             "quick_capture": e.isQuickAdd,
@@ -223,7 +223,7 @@ enum CoachToolReader {
                 "date": dayString(invoice.createdAt),
                 "item_count": attached.count,
                 "hours": round2(attached.reduce(0.0) { $0 + $1.hours }),
-                "amount": round2(attached.reduce(0.0) { $0 + ($1.hours * $1.rate) })
+                "amount": round2(attached.reduce(0.0) { $0 + $1.billableAmount })
             ]
             if let number = invoice.number, !number.isEmpty { row["number"] = number }
             return row
@@ -303,7 +303,7 @@ enum CoachToolReader {
         let grouped = Dictionary(grouping: entries, by: { clientName($0, names) })
         let clients: [[String: Any]] = grouped
             .map { name, es in
-                let amount = es.reduce(0.0) { $0 + ($1.hours * $1.rate) }
+                let amount = es.reduce(0.0) { $0 + $1.billableAmount }
                 let unlinked = es.filter { $0.invoice == nil }
                 let billed = billedByClient[name] ?? 0
                 return [
@@ -311,7 +311,7 @@ enum CoachToolReader {
                     "hours": round2(es.reduce(0.0) { $0 + $1.hours }),
                     "amount": round2(amount),
                     "unlinked_hours": round2(unlinked.reduce(0.0) { $0 + $1.hours }),
-                    "unlinked_amount": round2(unlinked.reduce(0.0) { $0 + ($1.hours * $1.rate) }),
+                    "unlinked_amount": round2(unlinked.reduce(0.0) { $0 + $1.billableAmount }),
                     "invoiced_amount": round2(billed),
                     "tasks_open": es.filter { $0.status != .done }.count,
                     "tasks_done": es.filter { $0.status == .done }.count

@@ -11,7 +11,7 @@ struct EntriesListView: View, Identifiable {
         showAll ? entries : Array(entries.prefix(20))
     }
     private var totalHours: Double { entries.reduce(0.0) { $0 + $1.hours } }
-    private var totalAmount: Double { entries.reduce(0.0) { $0 + ($1.hours * $1.rate) } }
+    private var totalAmount: Double { entries.reduce(0.0) { $0 + $1.billableAmount } }
 
     @Environment(\.modelContext) private var ctx
     @Query(sort: \Entry.serviceDate, order: .reverse) private var allEntriesStored: [Entry]

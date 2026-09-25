@@ -26,7 +26,7 @@ struct InvoiceDetailView: View {
     }
 
     private var totalAmount: Double {
-        items.reduce(0) { $0 + ($1.hours * $1.rate) }
+        items.reduce(0) { $0 + $1.billableAmount }
     }
 
     var body: some View {
@@ -251,7 +251,7 @@ fileprivate struct InvoiceItemRow: View {
                 Text("×")
                 Text(entry.rate, format: .currency(code: Locale.current.currency?.identifier ?? "USD"))
                 Spacer()
-                Text(entry.hours * entry.rate,
+                Text(entry.billableAmount,
                      format: .currency(code: Locale.current.currency?.identifier ?? "USD"))
                     .fontWeight(.semibold)
             }

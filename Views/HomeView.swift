@@ -197,7 +197,7 @@ struct HomeView: View {
         let end = Date().bdEndOfWeek
         return allEntries
             .filter { $0.status == .done && ($0.completedAt ?? $0.serviceDate) >= start && ($0.completedAt ?? $0.serviceDate) <= end }
-            .reduce(0) { $0 + ($1.hours * $1.rate) }
+            .reduce(0) { $0 + $1.billableAmount }
     }
 
 }

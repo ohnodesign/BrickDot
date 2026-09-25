@@ -38,6 +38,15 @@ final class Entry {
     var commDirection: String? = nil    // "needsReply", "awaitingResponse"
     var commContact: String? = nil      // contact name or number
 
+    /// What this entry is worth: time plus any pass-through expense.
+    ///
+    /// There is one of these because there used not to be. `hours * rate` was
+    /// written out by hand in two dozen places, and when expenses arrived only
+    /// some of them were updated — so an expense-only line showed its real value
+    /// on the QuickBooks CSV and $0.00 on the invoice screen that was supposed to
+    /// check it. Anything that renders or sums money for an entry uses this.
+    var billableAmount: Double { hours * rate + expenseTotal }
+
     var expenseTotal: Double {
         if expenseMarkupIsPercent {
             return expenseAmount * (1 + expenseMarkup / 100)

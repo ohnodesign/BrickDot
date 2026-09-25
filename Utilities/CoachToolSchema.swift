@@ -108,12 +108,29 @@ enum CoachToolSchema {
 
     private static let addTime = tool(
         "addTime",
-        "Log time against a task. Creates a time log entry and adds to the task's total. Use date to backdate work that happened on an earlier day.",
+        """
+        Log time against a task. Creates a dated time log and adds to the task's
+        running total. Use date to record work that happened on an earlier day.
+
+        This is how a job worked across several days accumulates: find the
+        existing task and add each day's time to it, rather than creating a
+        second task for the same job. Each day keeps its own time log, while the
+        task stays one line on the invoice.
+
+        The task's service date — the date it invoices under — moves to match
+        the log only while the task is still a single session. Once time has
+        accumulated across days the service date stays anchored, so later days
+        do not drag earlier hours forward with them. Pass moveServiceDate to
+        decide explicitly. If a log lands in a different month from the service
+        date, the result says so: which month a multi-day job bills in is a
+        judgement call, not something to settle silently.
+        """,
         [
             "taskId": prop("string", "Task id from findTasks."),
             "minutes": prop("number", "Minutes to add. Use 120 for two hours."),
             "date": prop("string", "Day the work happened, yyyy-MM-dd. Defaults to today."),
-            "note": prop("string", "Optional short note stored on the time log.")
+            "moveServiceDate": prop("boolean", "Force the task's service date to match this log, or force it to stay put. Omit to let it move only while the task is still a single session."),
+            "note": prop("string", "Optional short note stored on the time log, e.g. what was done that day.")
         ],
         required: ["taskId", "minutes"]
     )
@@ -151,8 +168,14 @@ enum CoachToolSchema {
         [
             "client": prop("string", "Client name. Must match an existing client."),
             "description": prop("string", "What the task is."),
+            "notes": prop("string", "Internal notes. Searchable in the app but never exported to an invoice or CSV, so batch markers and provenance belong here rather than in description."),
             "service": prop("string", "Service category, e.g. PHOTO, WEB, DESIGN. Defaults to the client's usual."),
             "minutes": prop("number", "Optional time to log immediately."),
+            "serviceDate": prop("string", "Day the work happened, yyyy-MM-dd. Defaults to today. This is the date every billing view and export uses, so set it when back-filling past work."),
+            "rate": prop("number", "Hourly rate for this task. Defaults to the client's rate. For a fixed-price item, set rate to the price and minutes to 60."),
+            "expenseAmount": prop("number", "Optional pass-through cost on this task, such as ad spend or printing, before markup."),
+            "expenseMarkup": prop("number", "Markup on the expense. Defaults to 0."),
+            "expenseMarkupIsPercent": prop("boolean", "True treats expenseMarkup as a percentage, false as a flat figure. Defaults to true."),
             "dueDate": prop("string", "Optional due date, yyyy-MM-dd."),
             "status": prop("string", "Initial status. Pass ONLY if the user specified one — omitting it files the task as a Quick Capture.",
                            values: ["to_do", "in_progress", "done"]),
@@ -194,6 +217,19 @@ enum CoachToolSchema {
             "shift": prop("string", "Relative shift.", values: ["tomorrow", "nextWeek", "clear"])
         ],
         required: ["taskIds"]
+    )
+
+    private static let setTaskNotes = tool(
+        "setTaskNotes",
+        """
+        Set or add to the internal notes on tasks. Notes are searchable in the         app but are never exported to an invoice or CSV, so this is where         internal annotation belongs — the description becomes the client-facing         invoice line and must stay clean.
+        """,
+        [
+            "taskIds": idArray("Task ids to update."),
+            "notes": prop("string", "Note text."),
+            "replace": prop("boolean", "Replace existing notes instead of appending on a new line. Defaults to false.")
+        ],
+        required: ["taskIds", "notes"]
     )
 
     private static let startTimer = tool(
@@ -266,6 +302,112 @@ enum CoachToolSchema {
         required: ["client"]
     )
 
+
+    private static let updateTask = tool(
+        "updateTask",
+        """
+        Edit the fields of an existing task: its description (the client-facing
+        invoice line), service category, rate, hours, service date, or which
+        client it belongs to. Only the fields you pass are changed — everything
+        else is left alone. Use this to rename a task, correct a wrong date, or
+        price a fixed-fee item (rate 400 with hours 1 bills $400 flat).
+
+        Time logs are not touched. Setting hours overwrites the task's total
+        directly; use addTime when you want a dated time log as well.
+
+        A task already attached to an invoice is refused unless allowInvoiced is
+        true. That work has been billed, and rewriting it silently makes the
+        invoice on file and the record disagree.
+        """,
+        [
+            "taskIds": idArray("Task ids to update."),
+            "description": prop("string", "New description. This is what prints on the invoice, so keep it clean — internal markers belong in notes."),
+            "service": prop("string", "New service category, e.g. PHOTO, WEB, DESIGN."),
+            "rate": prop("number", "New hourly rate. For a fixed-price item, set rate to the price and hours to 1."),
+            "hours": prop("number", "New total hours, replacing the current total."),
+            "serviceDate": prop("string", "Day the work happened, yyyy-MM-dd. This is the date every billing view and export uses."),
+            "client": prop("string", "Move the task to a different client. Must match an existing client."),
+            "billOnCompletion": prop("boolean", "Bill this line on its completion date instead of its service date."),
+            "allowInvoiced": prop("boolean", "Permit editing a task already attached to an invoice. Defaults to false.")
+        ],
+        required: ["taskIds"]
+    )
+
+    private static let setCompletion = tool(
+        "setCompletion",
+        """
+        Mark tasks done or not done, with control over the completion date.
+
+        updateTaskStatus stamps the completion date as today, and BrickDot's Done
+        view sorts by completion date rather than service date — so work finished
+        in February but marked done in September files under September and
+        vanishes from a February search. This tool defaults the completion date
+        to the task's own service date, which is what back-filled work needs.
+        Pass completedOn to set it explicitly.
+        """,
+        [
+            "taskIds": idArray("Task ids to update."),
+            "done": prop("boolean", "True to mark done, false to reopen as to do."),
+            "completedOn": prop("string", "Completion date, yyyy-MM-dd. Defaults to the task's service date. Ignored when done is false."),
+            "alsoSetServiceDate": prop("boolean", "Also move the service date to completedOn. Defaults to false.")
+        ],
+        required: ["taskIds", "done"]
+    )
+
+    private static let setExpense = tool(
+        "setExpense",
+        """
+        Set the expense on tasks — a pass-through cost such as ad spend, printing
+        or a stock licence, with an optional markup. The expense is charged on
+        top of any hours on the same task, so a task can carry both. For a cost
+        billed straight through at what it cost, set amount and leave markup at 0.
+        """,
+        [
+            "taskIds": idArray("Task ids to update."),
+            "amount": prop("number", "Cost before markup. Pass 0 to clear the expense."),
+            "markup": prop("number", "Markup added on top. Defaults to 0."),
+            "markupIsPercent": prop("boolean", "True treats markup as a percentage of amount, false as a flat figure. Defaults to true."),
+            "allowInvoiced": prop("boolean", "Permit editing a task already attached to an invoice. Defaults to false.")
+        ],
+        required: ["taskIds", "amount"]
+    )
+
+    private static let setQuickCapture = tool(
+        "setQuickCapture",
+        """
+        Pin tasks into the Quick Captures section, or clear them out of it.
+        Clearing the flag is how a reviewed capture leaves the review queue. Any
+        other edit clears it automatically, so this is mainly for putting a task
+        back into the queue or tidying one out of it without changing anything else.
+        """,
+        [
+            "taskIds": idArray("Task ids to update."),
+            "quickCapture": prop("boolean", "True to file as a Quick Capture, false to clear the badge.")
+        ],
+        required: ["taskIds", "quickCapture"]
+    )
+
+    private static let updateClient = tool(
+        "updateClient",
+        """
+        Edit an existing client's name, rate, shortcode or contact details. Only
+        the fields you pass are changed. Changing the rate sets the default for
+        new work — it does not reprice work already logged.
+        """,
+        [
+            "client": prop("string", "Existing client name to edit."),
+            "name": prop("string", "New name, as it should appear on invoices."),
+            "rate": prop("number", "New default hourly rate."),
+            "contactName": prop("string", "Main contact person."),
+            "email": prop("string", "Contact email."),
+            "phone": prop("string", "Contact phone."),
+            "businessPhone": prop("string", "Business phone."),
+            "address": prop("string", "Billing address."),
+            "shortcode": prop("string", "Short label used in lists and in work folder names on disk.")
+        ],
+        required: ["client"]
+    )
+
     // MARK: - Exposed set
 
     /// Read tools run without confirmation and never mutate the store.
@@ -279,7 +421,8 @@ enum CoachToolSchema {
     static let all: [[String: Any]] = [
         findTasks, getTaskDetail, getClientSummary, listClients, listInvoices,
         addTime, addSubtask, updateSubtask, createTask, createClient, createInvoice,
-        updateTaskStatus, starTasks, unstarTasks, updateDueDate,
-        startTimer, stopTimer, bulkUpdate
+        updateTaskStatus, starTasks, unstarTasks, updateDueDate, setTaskNotes,
+        startTimer, stopTimer, bulkUpdate,
+        updateTask, setCompletion, setExpense, setQuickCapture, updateClient
     ]
 }
