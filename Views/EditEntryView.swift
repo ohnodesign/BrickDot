@@ -588,6 +588,11 @@ struct EditEntryView: View {
                     let doomed = entry.timeLogsList[idx]
                     entry.timeLogsList.remove(at: idx)
                     ctx.delete(doomed)
+                    // `hours` is a stored total, not a sum over timeLogs, and it is what
+                    // billableAmount and the CSV export read. Every other path keeps it in
+                    // step by hand; without this the deleted log stays billed. Floored at 0
+                    // because entries predating time logs carry hours with no logs behind them.
+                    entry.hours = max(0, entry.hours - doomed.hours)
                     entry.markModified()
                     try? ctx.save()
                 }
