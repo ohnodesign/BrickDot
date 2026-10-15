@@ -401,9 +401,18 @@ assuming it's current.
   month it belongs to. **Use `setCompletion` instead** — it defaults
   `completedAt` to the task's own `serviceDate`, and takes `completedOn` for an
   explicit date. `updateTaskStatus` is still fine for work finished today.
-  Leaving backfilled work at `to_do` also costs nothing: no export or invoice
-  path filters on status at all, only on client, date range and
-  `invoice == nil`.
+  Note that `ExportView` bills **only Done lines not already on an invoice**
+  (changed 2026-10-15, see below), so backfilled work left at `to_do` is
+  skipped by an export, with a prompt listing what was left out.
+
+- **`ExportView` has one billable list.** `selection` splits the in-scope
+  lines (client, service date, service filter) into `billable` (Done, not on
+  an invoice), `skippedNotDone` and `skippedInvoiced`. Every CSV mode, the PDF,
+  Stats, the buttons' disabled state and the Preview read from it, and a new
+  `Invoice` attaches only `billable`. Before this, exports re-billed invoiced
+  lines and billed unfinished ones, and Preview showed the opposite of what
+  exported. The service filter is an **exclude** list (`excludedServices`), not
+  persisted, so a service missing from `Constants.services` still exports.
 - **The invoice sequence was seeded with a placeholder and had no way back.**
   `InvoiceNumberManager` keeps one string in UserDefaults, seeded once by
   `ExportView.onAppear` with a hardcoded `"2025-1001"` and thereafter only ever
