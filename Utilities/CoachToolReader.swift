@@ -284,9 +284,10 @@ enum CoachToolReader {
         // from summing all logged work — an entry with no invoice link is
         // unlinked, not unpaid, and the two are different numbers.
         //
-        // Dated by service date, matching the rest of this summary and the
-        // Stats chart: Michael bills in batches months after the fact, so
-        // invoice dates would put 2025 work in a 2026 window. This will not tie
+        // Dated by each line's billing date (service date, or completion date
+        // for bill-on-completion work), matching the Stats chart: Michael
+        // bills in batches months after the fact, so invoice dates would put
+        // 2025 work in a 2026 window. This will not tie
         // out to a QuickBooks report for the same range, which dates revenue by
         // invoice.
         //
@@ -295,7 +296,7 @@ enum CoachToolReader {
         var billedByClient: [String: Double] = [:]
         for entry in (try? context.fetch(FetchDescriptor<Entry>())) ?? [] {
             guard entry.invoice != nil,
-                  entry.serviceDate >= since, entry.serviceDate < end else { continue }
+                  entry.billingDate >= since, entry.billingDate < end else { continue }
             let name = clientName(entry, names)
             billedByClient[name, default: 0] += entry.hours * entry.rate + entry.expenseTotal
         }

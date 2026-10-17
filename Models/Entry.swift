@@ -19,6 +19,13 @@ final class Entry {
     // that deep-links the row to an app section. Nil for normal entries.
     var setupAction: String? = nil
     var dueDate: Date? = nil
+    /// The day this entry's due date last earned it an automatic star. An item
+    /// is starred once when its due date arrives; this stops the daily
+    /// roll-forward (and a second device) from re-starring something Michael
+    /// unstarred. See `DailyPlan.rollForward`.
+    var autoStarredOn: Date? = nil
+    /// Which date this line bills on — see `billingDate`. New entries take
+    /// their service's default (`Constants.billsOnCompletion`).
     var billOnCompletion: Bool = false
 
     /// True for line items imported from a QuickBooks invoice CSV. These are a
@@ -46,6 +53,19 @@ final class Entry {
     /// on the QuickBooks CSV and $0.00 on the invoice screen that was supposed to
     /// check it. Anything that renders or sums money for an entry uses this.
     var billableAmount: Double { hours * rate + expenseTotal }
+
+    /// The date this line bills on, and so the month it belongs to: the
+    /// service date, or — for work billed when finished, like a brochure —
+    /// the completion date. An unfinished bill-on-completion entry has no
+    /// billing date yet; it falls back to the service date only so callers
+    /// always get one, and isn't billable anyway until it's Done.
+    ///
+    /// Everything that decides *which month* a line bills in uses this. Before
+    /// it existed the toggle only changed the date printed on the line, while
+    /// exports and invoices still chose the month by service date — so a
+    /// brochure started in October and finished in November fell between the
+    /// two months' exports.
+    var billingDate: Date { billOnCompletion ? (completedAt ?? serviceDate) : serviceDate }
 
     var expenseTotal: Double {
         if expenseMarkupIsPercent {
@@ -120,6 +140,14 @@ final class Entry {
         guard let client, let context = modelContext else { return 0 }
         return ClientInfoCache.info(for: client.persistentModelID, in: context)?.rate ?? 0
     }
+    /// The client's short tag ("CS", "SVEC"), or its name when it has none.
+    /// Same hazard as `clientName`.
+    var clientShortLabel: String {
+        guard let client, let context = modelContext,
+              let info = ClientInfoCache.info(for: client.persistentModelID, in: context) else { return "Unknown" }
+        let code = info.shortcode.trimmingCharacters(in: .whitespaces)
+        return code.isEmpty ? info.name : code.uppercased()
+    }
 
     // Non-optional accessors for CloudKit-optional arrays
     var timeLogsList: [TimeLog] {
@@ -145,7 +173,7 @@ final class Entry {
          isImportant: Bool = false,
          notes: String = "",
          dueDate: Date? = nil,
-         billOnCompletion: Bool = false
+         billOnCompletion: Bool? = nil
     ) {
         self.serviceDate = serviceDate
         self.service = service
@@ -161,7 +189,9 @@ final class Entry {
         self.invoice = invoice
         self.isImportant = isImportant
         self.dueDate = dueDate
-        self.billOnCompletion = billOnCompletion
+        // nil = the service's default, so every way of creating an entry
+        // (Quick Capture, Coach, the bridge) picks it up without asking.
+        self.billOnCompletion = billOnCompletion ?? Constants.billsOnCompletion(service)
     }
 
     /// Any manual change to a Quick Capture entry means it's no longer a raw,

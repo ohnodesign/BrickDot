@@ -156,7 +156,7 @@ struct EntriesListView: View, Identifiable {
             HStack {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack { Text("Items"); Spacer(); Text("\(entries.count)").fontWeight(.semibold) }
-                    HStack { Text("Hours"); Spacer(); Text(totalHours, format: .number.precision(.fractionLength(2))).fontWeight(.semibold) }
+                    HStack { Text("Hours"); Spacer(); Text(totalHours.hoursText).fontWeight(.semibold) }
                     HStack {
                         Text("Amount"); Spacer()
                         Text(totalAmount, format: .currency(code: Locale.current.currency?.identifier ?? "USD"))
@@ -230,7 +230,7 @@ private struct LoggedTodayEntryRow: View {
                 let amount = todayHours * entry.rate
                 Text(amount, format: .currency(code: Locale.current.currency?.identifier ?? "USD"))
                     .font(.subheadline)
-                Text("Today: \(todayHours, specifier: "%.1f")h")
+                Text("Today: \(todayHours.hoursText)h")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()

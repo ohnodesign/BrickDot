@@ -24,7 +24,7 @@ struct LoggedTodayPill: View {
                 .font(.title3).fontWeight(.semibold)
                 .monospacedDigit()
             HStack {
-                Text("\(hours, specifier: "%.2f")h")
+                Text("\(hours.hoursText)h")
                 Spacer(minLength: 8)
                 Text("\(count)")
             }

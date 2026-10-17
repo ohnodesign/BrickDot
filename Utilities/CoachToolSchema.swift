@@ -127,7 +127,7 @@ enum CoachToolSchema {
         """,
         [
             "taskId": prop("string", "Task id from findTasks."),
-            "minutes": prop("number", "Minutes to add. Use 120 for two hours."),
+            "minutes": prop("number", "Minutes to add. Use 120 for two hours. Rounded to the nearest 15 minutes, minimum 15."),
             "date": prop("string", "Day the work happened, yyyy-MM-dd. Defaults to today."),
             "moveServiceDate": prop("boolean", "Force the task's service date to match this log, or force it to stay put. Omit to let it move only while the task is still a single session."),
             "note": prop("string", "Optional short note stored on the time log, e.g. what was done that day.")
@@ -170,8 +170,9 @@ enum CoachToolSchema {
             "description": prop("string", "What the task is."),
             "notes": prop("string", "Internal notes. Searchable in the app but never exported to an invoice or CSV, so batch markers and provenance belong here rather than in description."),
             "service": prop("string", "Service category, e.g. PHOTO, WEB, DESIGN. Defaults to the client's usual."),
-            "minutes": prop("number", "Optional time to log immediately."),
-            "serviceDate": prop("string", "Day the work happened, yyyy-MM-dd. Defaults to today. This is the date every billing view and export uses, so set it when back-filling past work."),
+            "minutes": prop("number", "Optional time to log immediately, in minutes. Rounded to the nearest 15 minutes, minimum 15."),
+            "serviceDate": prop("string", "Day the work happened, yyyy-MM-dd. Defaults to today. Work bills on this date unless it bills on completion, so set it when back-filling past work."),
+            "billOnCompletion": prop("boolean", "Bill on the completion date instead of the service date (e.g. a brochure billed once finished). Omit to use the service's default from Settings."),
             "rate": prop("number", "Hourly rate for this task. Defaults to the client's rate. For a fixed-price item, set rate to the price and minutes to 60."),
             "expenseAmount": prop("number", "Optional pass-through cost on this task, such as ad spend or printing, before markup."),
             "expenseMarkup": prop("number", "Markup on the expense. Defaults to 0."),
@@ -196,14 +197,14 @@ enum CoachToolSchema {
 
     private static let starTasks = tool(
         "starTasks",
-        "Star tasks as high priority. Starred tasks show a star in the entry list and can be isolated with the Starred filter.",
+        "Star tasks for today's plan. A star means the user has picked the task for today; starred tasks show a star in the entry list and can be isolated with the Starred filter.",
         ["taskIds": idArray("Task ids to star.")],
         required: ["taskIds"]
     )
 
     private static let unstarTasks = tool(
         "unstarTasks",
-        "Remove the star from tasks, returning them to normal priority. Does not change status.",
+        "Remove the star from tasks, taking them off today's plan. Does not change status.",
         ["taskIds": idArray("Task ids to unstar.")],
         required: ["taskIds"]
     )
@@ -324,8 +325,8 @@ enum CoachToolSchema {
             "description": prop("string", "New description. This is what prints on the invoice, so keep it clean — internal markers belong in notes."),
             "service": prop("string", "New service category, e.g. PHOTO, WEB, DESIGN."),
             "rate": prop("number", "New hourly rate. For a fixed-price item, set rate to the price and hours to 1."),
-            "hours": prop("number", "New total hours, replacing the current total."),
-            "serviceDate": prop("string", "Day the work happened, yyyy-MM-dd. This is the date every billing view and export uses."),
+            "hours": prop("number", "New total hours, replacing the current total. Rounded to the nearest 0.25."),
+            "serviceDate": prop("string", "Day the work happened, yyyy-MM-dd. Work bills on this date unless billOnCompletion is set."),
             "client": prop("string", "Move the task to a different client. Must match an existing client."),
             "billOnCompletion": prop("boolean", "Bill this line on its completion date instead of its service date."),
             "allowInvoiced": prop("boolean", "Permit editing a task already attached to an invoice. Defaults to false.")

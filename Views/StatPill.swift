@@ -24,7 +24,7 @@ struct SharedStatPill: View {
                 .monospacedDigit()
 
             HStack {
-                Text("\(totalHours, specifier: "%.2f")h")
+                Text("\(totalHours.hoursText)h")
                 Spacer(minLength: 8)
                 Text("\(entries.count)")
             }

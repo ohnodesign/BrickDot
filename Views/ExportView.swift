@@ -25,6 +25,13 @@ extension Calendar {
 
 // MARK: - Enums local to Export UI (no conflicts with Settings)
 
+/// The three unrelated jobs on the Export screen, one per segment.
+private enum ExportTab: String, CaseIterable {
+    case invoice = "Invoice"
+    case agenda  = "Agenda"
+    case data    = "Data"
+}
+
 enum ExportMode: String, CaseIterable {
     case singleMonth = "Month"
     case multiMonth  = "Months"
@@ -67,6 +74,7 @@ private enum SkipReason {
 // MARK: - Small view used for service chips
 
 private struct ServiceToggle: View {
+    @Environment(\.appTheme) private var theme
     let title: String
     let isOn: Bool
     let tap: () -> Void
@@ -75,12 +83,14 @@ private struct ServiceToggle: View {
         Button(action: tap) {
             HStack {
                 Text(title).frame(maxWidth: .infinity, alignment: .leading)
-                if isOn { Image(systemName: "checkmark.circle.fill") }
+                Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(isOn ? theme.accent : theme.mutedText)
             }
+            .foregroundStyle(isOn ? theme.primaryText : theme.secondaryText)
             .padding(6)
             .background(
                 RoundedRectangle(cornerRadius: 8)
-                    .fill(isOn ? Color.accentColor.opacity(0.12) : Color.secondary.opacity(0.06))
+                    .fill(isOn ? theme.accentLight : theme.divider.opacity(0.4))
             )
         }
         .buttonStyle(.plain)
@@ -91,6 +101,7 @@ private struct ServiceToggle: View {
 
 struct ExportView: View {
     @Environment(\.modelContext) private var ctx
+    @Environment(\.appTheme) private var theme
 
     @Query(sort: \Client.name) private var clients: [Client]
     @Query(sort: \Entry.serviceDate) private var allEntriesStored: [Entry]
@@ -102,6 +113,7 @@ struct ExportView: View {
     @Query private var profiles: [UserProfile]
     private var profile: UserProfile? { profiles.first }
 
+    @State private var tab: ExportTab = .invoice
     @State private var selectedClient: Client?
     @State private var mode: ExportMode = .singleMonth
 
@@ -134,6 +146,7 @@ struct ExportView: View {
     @State private var excludedServices = Set<String>()
     @State private var showServices = true
     @State private var showNotIncluded = false
+    @State private var showFullAgenda = false
 
     /// An export waiting on the "these lines aren't Done" confirmation.
     @State private var pendingExport: ExportAction? = nil
@@ -178,232 +191,28 @@ struct ExportView: View {
     }
 
     var body: some View {
-        // Computed once per render: Stats, Preview and the buttons all read it.
+        // Computed once per render: Summary, Preview and the export bar all read it.
         let sel = selection
         NavigationStack {
             Form {
-                // Invoice Export
-                Section("Invoice Export") {
-                    Toggle("QuickBooks CSV format", isOn: $useQuickBooksHeaders)
-
-                    let nothingToBill = sel.billable.isEmpty || selectedClient.live == nil
-
-                    Button {
-                        requestExport(.csv(toFiles: false))
-                    } label: {
-                        Label(useQuickBooksHeaders ? "Export QuickBooks CSV" : "Export CSV",
-                              systemImage: "tablecells")
-                    }
-                    .disabled(nothingToBill)
-
-                    Button {
-                        requestExport(.csv(toFiles: true))
-                    } label: {
-                        Label(useQuickBooksHeaders ? "Save QuickBooks CSV to Files" : "Save CSV to Files",
-                              systemImage: "folder")
-                    }
-                    .disabled(nothingToBill)
-
-                    Button {
-                        requestExport(.pdf(toFiles: false))
-                    } label: {
-                        Label("Share PDF Invoice", systemImage: "square.and.arrow.up")
-                    }
-                    .disabled(nothingToBill)
-
-                    Button {
-                        requestExport(.pdf(toFiles: true))
-                    } label: {
-                        Label("Save PDF to Files", systemImage: "folder")
-                    }
-                    .disabled(nothingToBill)
-                }
-
-                // Client
                 Section {
-                    Picker("Client", selection: $selectedClient) {
-                        ForEach(clients, id: \.persistentModelID) { c in
-                            Text(c.name).tag(Optional(c))
-                        }
-                    }
-                }
-
-                // Agenda Export
-                Section {
-                    Picker("Scope", selection: $agendaScopeRaw) {
-                        Text("Selected Client").tag("selectedClient")
-                        Text("All Clients").tag("allClients")
-                    }
-                    Picker("Format", selection: $agendaFormatRaw) {
-                        Text("Plain Text").tag("plain")
-                        Text("Markdown").tag("markdown")
-                    }
-
-                    Toggle("Include completed subtasks", isOn: $includeSubtasks)
-
-                    Button {
-                        exportAgenda()
-                    } label: {
-                        Label("Export Agenda", systemImage: "list.bullet.rectangle.portrait")
-                    }
-                    .disabled({
-                        agendaScopeRaw == "selectedClient" && selectedClient.live == nil
-                    }())
-
-                    Button {
-                        copyAgendaToClipboard()
-                    } label: {
-                        Label("Copy Agenda", systemImage: "doc.on.clipboard")
-                    }
-                    .disabled({
-                        agendaScopeRaw == "selectedClient" && selectedClient.live == nil
-                    }())
-                } header: {
-                    Text("Agenda Export")
-                } footer: {
-                    Text("Includes To Do, In Progress, and the last 20 Done items (Done respects the service filter).")
-                }
-
-                // Service Filter
-                Section {
-                    DisclosureGroup(isExpanded: $showServices) {
-                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                            ForEach(Constants.services, id: \.self) { svc in
-                                ServiceToggle(title: svc, isOn: !excludedServices.contains(svc)) {
-                                    if excludedServices.contains(svc) { excludedServices.remove(svc) }
-                                    else { excludedServices.insert(svc) }
-                                }
-                            }
-                        }
-                        if !excludedServices.isEmpty {
-                            Button("Check all") { excludedServices.removeAll() }
-                                .foregroundStyle(.secondary).padding(.top, 6)
-                        }
-                    } label: {
-                        HStack {
-                            Text("Filter by Service")
-                            if !excludedServices.isEmpty {
-                                Spacer()
-                                Text("\(excludedServices.count) excluded")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                } footer: {
-                    Text("Untick a service to leave it out. Services not on your list still export.")
-                }
-
-                // Mode + Dates
-                Section {
-                    Picker("Export", selection: $mode) {
-                        ForEach(ExportMode.allCases, id: \.self) { Text($0.rawValue) }
+                    Picker("Export", selection: $tab) {
+                        ForEach(ExportTab.allCases, id: \.self) { Text($0.rawValue) }
                     }
                     .pickerStyle(.segmented)
-
-                    switch mode {
-                    case .singleMonth:
-                        DatePicker("Month", selection: $monthStart, displayedComponents: .date)
-                    case .multiMonth:
-                        DatePicker("From", selection: $monthStart, displayedComponents: .date)
-                        DatePicker("To", selection: $monthEnd, displayedComponents: .date)
-                    case .dateRange:
-                        DatePicker("Start", selection: $rangeStart, displayedComponents: .date)
-                        DatePicker("End", selection: $rangeEnd, displayedComponents: .date)
-                    }
+                    .labelsHidden()
                 }
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
 
-                // Stats
-                Section("Stats") {
-                    let entries = sel.billable
-                    if entries.isEmpty {
-                        Text("Nothing to invoice in selection.").foregroundStyle(.secondary)
-                    } else {
-                        let totalHours = entries.reduce(0.0) { $0 + $1.hours }
-                        let totalAmount = entries.reduce(0.0) { $0 + $1.billableAmount }
-                        HStack { Text("Items");  Spacer(); Text("\(entries.count)") }
-                        HStack { Text("Hours");  Spacer(); Text(totalHours, format: .number.precision(.fractionLength(2))) }
-                        HStack {
-                            Text("Amount"); Spacer()
-                            Text(totalAmount, format: .currency(code: Locale.current.currency?.identifier ?? "USD"))
-                        }
-                    }
+                switch tab {
+                case .invoice: invoiceSections(sel)
+                case .agenda:  agendaSections
+                case .data:    dataSections
                 }
-
-                // Preview: exactly what will export, then what's left out and why
-                previewSection(sel)
-
-                // Import Historical CSV
-                Section {
-                    Button {
-                        showCSVImportPicker = true
-                    } label: {
-                        Label("Import QuickBooks CSV", systemImage: "arrow.down.doc")
-                    }
-                } header: {
-                    Text("Import")
-                } footer: {
-                    Text("Import historical entries from a QuickBooks-format CSV. Entries are created as Done and linked to invoice records. Duplicates are skipped.")
-                }
-
-                // Backup / Restore
-                Section("Backup / Restore") {
-                    Button {
-                        if let url = try? Backup.exportJSON(ctx: ctx) {
-                            sharePayload = SharePayload(items: [url])
-                        }
-                    } label: {
-                        Label("Export Backup (JSON)", systemImage: "arrow.up.doc")
-                    }
-
-                    Button {
-                        DispatchQueue.main.async { showImportPicker = true }
-                    } label: {
-                        Label("Import Backup (JSON)", systemImage: "arrow.down.doc")
-                    }
-                    
-                    HStack {
-                        Text("Last Auto-Backup")
-                        Spacer()
-                        Text(lastBackupDisplay).foregroundStyle(.secondary)
-                    }
-                    Button {
-                        AutoBackup.perform(ctx: ctx)
-                    } label: {
-                        Label("Back Up Now", systemImage: "arrow.triangle.2.circlepath")
-                    }
-                    
-                    // Added status line indicating chosen folder
-                    HStack {
-                        Text("Chosen Folder")
-                        Spacer()
-                        Text(resolvedBackupFolderURL?.lastPathComponent ?? "None").foregroundStyle(.secondary)
-                    }
-                    
-                    Divider()
-                    Button {
-                        pickBackupFolder()
-                    } label: {
-                        Label("Choose Backup Folder…", systemImage: "folder.badge.plus")
-                    }
-                    
-                    if let folder = resolvedBackupFolderURL {
-                        HStack {
-                            Image(systemName: "folder")
-                            Text(folder.lastPathComponent.isEmpty ? folder.path : folder.lastPathComponent)
-                            Spacer()
-                            Button("Clear") {
-                                backupFolderBookmark = nil
-                                resolvedBackupFolderURL = nil
-                            }
-                            .buttonStyle(.borderless)
-                        }
-                        Button {
-                            writeTestBackupToChosenFolder()
-                        } label: {
-                            Label("Save Test Backup to Chosen Folder", systemImage: "tray.and.arrow.down")
-                        }
-                    }
-                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                if tab == .invoice { exportBar(sel) }
             }
             .navigationTitle("Export")
             .onAppear {
@@ -547,6 +356,356 @@ struct ExportView: View {
         }
     }
 
+    // MARK: - Invoice tab
+    // In the order the job is done: who, when, which services, what that comes
+    // to, then the lines themselves. The actions live in the bar under the form.
+
+    @ViewBuilder
+    private func invoiceSections(_ sel: ExportSelection) -> some View {
+        Section("Client") {
+            clientPicker
+        }
+
+        Section("Period") {
+            Picker("Period", selection: $mode) {
+                ForEach(ExportMode.allCases, id: \.self) { Text($0.rawValue) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+
+            switch mode {
+            case .singleMonth:
+                DatePicker("Month", selection: $monthStart, displayedComponents: .date)
+            case .multiMonth:
+                DatePicker("From", selection: $monthStart, displayedComponents: .date)
+                DatePicker("To", selection: $monthEnd, displayedComponents: .date)
+            case .dateRange:
+                DatePicker("Start", selection: $rangeStart, displayedComponents: .date)
+                DatePicker("End", selection: $rangeEnd, displayedComponents: .date)
+            }
+        }
+
+        serviceFilterSection
+
+        Section {
+            Toggle("QuickBooks CSV format", isOn: $useQuickBooksHeaders)
+        } header: {
+            Text("Format")
+        } footer: {
+            Text("PDF invoices are the same either way.")
+        }
+
+        Section("Summary") {
+            summaryRow(sel.billable)
+        }
+
+        // Preview: exactly what will export, then what's left out and why
+        previewSection(sel)
+    }
+
+    private var clientPicker: some View {
+        Picker("Client", selection: $selectedClient) {
+            ForEach(clients, id: \.persistentModelID) { c in
+                Text(c.name).tag(Optional(c))
+            }
+        }
+    }
+
+    private var serviceFilterSection: some View {
+        Section {
+            DisclosureGroup(isExpanded: $showServices) {
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                    ForEach(Constants.services, id: \.self) { svc in
+                        ServiceToggle(title: svc, isOn: !excludedServices.contains(svc)) {
+                            if excludedServices.contains(svc) { excludedServices.remove(svc) }
+                            else { excludedServices.insert(svc) }
+                        }
+                    }
+                }
+                if !excludedServices.isEmpty {
+                    Button("Check all") { excludedServices.removeAll() }
+                        .foregroundStyle(theme.secondaryText).padding(.top, 6)
+                }
+            } label: {
+                HStack {
+                    Text(excludedServices.isEmpty ? "All services" : "Some services")
+                    Spacer()
+                    if !excludedServices.isEmpty {
+                        Text("\(excludedServices.count) excluded")
+                            .font(.caption).foregroundStyle(theme.secondaryText)
+                    }
+                }
+            }
+        } header: {
+            Text("Services")
+        } footer: {
+            Text("Untick a service to leave it out. Services not on your list still export.")
+        }
+    }
+
+    private func summaryRow(_ entries: [Entry]) -> some View {
+        let totalHours = entries.reduce(0.0) { $0 + $1.hours }
+        let totalAmount = entries.reduce(0.0) { $0 + $1.billableAmount }
+        return HStack(alignment: .firstTextBaseline) {
+            summaryFigure("Lines") { Text("\(entries.count)") }
+            summaryFigure("Hours") { Text(totalHours, format: .number.precision(.fractionLength(2))) }
+            summaryFigure("Amount") { Text(totalAmount, format: .currency(code: currencyCode)) }
+        }
+        .foregroundStyle(entries.isEmpty ? theme.mutedText : theme.primaryText)
+    }
+
+    private func summaryFigure<V: View>(_ title: String, @ViewBuilder value: () -> V) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(theme.secondaryText)
+            value()
+                .font(.title3.weight(.semibold))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var currencyCode: String { Locale.current.currency?.identifier ?? "USD" }
+
+    /// Pinned under the invoice form so the total and the action stay in view
+    /// however long the Preview gets.
+    private func exportBar(_ sel: ExportSelection) -> some View {
+        let nothingToBill = sel.billable.isEmpty || selectedClient.live == nil
+        let total = sel.billable.reduce(0.0) { $0 + $1.billableAmount }
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                if nothingToBill {
+                    Text("Nothing to invoice")
+                        .font(.subheadline)
+                        .foregroundStyle(theme.secondaryText)
+                } else {
+                    Text(total, format: .currency(code: currencyCode))
+                        .font(.headline)
+                        .monospacedDigit()
+                        .foregroundStyle(theme.primaryText)
+                    Text(sel.billable.count == 1 ? "1 line" : "\(sel.billable.count) lines")
+                        .font(.caption)
+                        .foregroundStyle(theme.secondaryText)
+                }
+            }
+            Spacer()
+            Menu {
+                Section(useQuickBooksHeaders ? "QuickBooks CSV" : "CSV") {
+                    Button {
+                        requestExport(.csv(toFiles: false))
+                    } label: {
+                        Label(useQuickBooksHeaders ? "Export QuickBooks CSV" : "Export CSV",
+                              systemImage: "tablecells")
+                    }
+                    Button {
+                        requestExport(.csv(toFiles: true))
+                    } label: {
+                        Label(useQuickBooksHeaders ? "Save QuickBooks CSV to Files" : "Save CSV to Files",
+                              systemImage: "folder")
+                    }
+                }
+                Section("PDF") {
+                    Button {
+                        requestExport(.pdf(toFiles: false))
+                    } label: {
+                        Label("Share PDF Invoice", systemImage: "square.and.arrow.up")
+                    }
+                    Button {
+                        requestExport(.pdf(toFiles: true))
+                    } label: {
+                        Label("Save PDF to Files", systemImage: "folder")
+                    }
+                }
+            } label: {
+                Label("Export", systemImage: "square.and.arrow.up")
+                    .font(.headline)
+                    .foregroundStyle(theme.buttonText)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(
+                        Capsule().fill(nothingToBill ? theme.mutedText : theme.accent)
+                    )
+            }
+            .disabled(nothingToBill)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(theme.cardBackground)
+        .overlay(alignment: .top) {
+            Rectangle().fill(theme.divider).frame(height: 1)
+        }
+    }
+
+    // MARK: - Agenda tab
+
+    @ViewBuilder
+    private var agendaSections: some View {
+        let needsClient = agendaScopeRaw == "selectedClient"
+        Section {
+            Picker("Scope", selection: $agendaScopeRaw) {
+                Text("Selected Client").tag("selectedClient")
+                Text("All Clients").tag("allClients")
+            }
+            if needsClient { clientPicker }
+            Picker("Format", selection: $agendaFormatRaw) {
+                Text("Plain Text").tag("plain")
+                Text("Markdown").tag("markdown")
+            }
+            Toggle("Include completed subtasks", isOn: $includeSubtasks)
+        } header: {
+            Text("Agenda")
+        } footer: {
+            Text("Includes To Do, In Progress, and the last 20 Done items.")
+        }
+
+        if !excludedServices.isEmpty {
+            Section {
+                Label(
+                    "\(excludedServices.count) service\(excludedServices.count == 1 ? "" : "s") excluded from Done items (set on the Invoice tab)",
+                    systemImage: "line.3.horizontal.decrease.circle"
+                )
+                .font(.subheadline)
+                .foregroundStyle(theme.secondaryText)
+            }
+        }
+
+        Section {
+            Button {
+                exportAgenda()
+            } label: {
+                Label("Export Agenda", systemImage: "list.bullet.rectangle.portrait")
+            }
+            .disabled(needsClient && selectedClient.live == nil)
+
+            Button {
+                copyAgendaToClipboard()
+            } label: {
+                Label("Copy Agenda", systemImage: "doc.on.clipboard")
+            }
+            .disabled(needsClient && selectedClient.live == nil)
+        }
+
+        agendaPreviewSection
+    }
+
+    /// Lines shown before "Show all" — an all-clients agenda runs long.
+    private let agendaPreviewLineLimit = 30
+
+    @ViewBuilder
+    private var agendaPreviewSection: some View {
+        Section {
+            if let text = currentAgendaText(), !text.isEmpty {
+                let lineCount = text.split(separator: "\n", omittingEmptySubsequences: false).count
+                let truncated = !showFullAgenda && lineCount > agendaPreviewLineLimit
+                Text(truncated
+                     ? text.split(separator: "\n", omittingEmptySubsequences: false)
+                        .prefix(agendaPreviewLineLimit).joined(separator: "\n")
+                     : text)
+                    .font(.callout.monospaced())
+                    .foregroundStyle(theme.primaryText)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 4)
+                if lineCount > agendaPreviewLineLimit {
+                    Button(showFullAgenda ? "Show less" : "Show all \(lineCount) lines") {
+                        showFullAgenda.toggle()
+                    }
+                    .foregroundStyle(theme.accent)
+                }
+            } else {
+                Text(agendaScopeRaw == "selectedClient" && selectedClient.live == nil
+                     ? "Pick a client to see the agenda."
+                     : "No open or recent work to list.")
+                    .foregroundStyle(theme.secondaryText)
+            }
+        } header: {
+            Text("Preview")
+        } footer: {
+            Text("Exactly what Export and Copy will produce.")
+        }
+    }
+
+    // MARK: - Data tab
+
+    @ViewBuilder
+    private var dataSections: some View {
+        // Import Historical CSV
+        Section {
+            Button {
+                showCSVImportPicker = true
+            } label: {
+                Label("Import QuickBooks CSV", systemImage: "arrow.down.doc")
+            }
+        } header: {
+            Text("Import")
+        } footer: {
+            Text("Import historical entries from a QuickBooks-format CSV. Entries are created as Done and linked to invoice records. Duplicates are skipped.")
+        }
+
+        // Backup / Restore
+        Section("Backup / Restore") {
+            Button {
+                if let url = try? Backup.exportJSON(ctx: ctx) {
+                    sharePayload = SharePayload(items: [url])
+                }
+            } label: {
+                Label("Export Backup (JSON)", systemImage: "arrow.up.doc")
+            }
+
+            Button {
+                DispatchQueue.main.async { showImportPicker = true }
+            } label: {
+                Label("Import Backup (JSON)", systemImage: "arrow.down.doc")
+            }
+        }
+
+        Section("Auto-Backup") {
+            HStack {
+                Text("Last Auto-Backup")
+                Spacer()
+                Text(lastBackupDisplay).foregroundStyle(theme.secondaryText)
+            }
+            Button {
+                AutoBackup.perform(ctx: ctx)
+            } label: {
+                Label("Back Up Now", systemImage: "arrow.triangle.2.circlepath")
+            }
+
+            HStack {
+                Text("Chosen Folder")
+                Spacer()
+                Text(resolvedBackupFolderURL?.lastPathComponent ?? "None").foregroundStyle(theme.secondaryText)
+            }
+
+            Button {
+                pickBackupFolder()
+            } label: {
+                Label("Choose Backup Folder…", systemImage: "folder.badge.plus")
+            }
+
+            if let folder = resolvedBackupFolderURL {
+                HStack {
+                    Image(systemName: "folder")
+                    Text(folder.lastPathComponent.isEmpty ? folder.path : folder.lastPathComponent)
+                    Spacer()
+                    Button("Clear") {
+                        backupFolderBookmark = nil
+                        resolvedBackupFolderURL = nil
+                    }
+                    .buttonStyle(.borderless)
+                }
+                Button {
+                    writeTestBackupToChosenFolder()
+                } label: {
+                    Label("Save Test Backup to Chosen Folder", systemImage: "tray.and.arrow.down")
+                }
+            }
+        }
+    }
+
     // MARK: - CSV Import
 
     private func runCSVImport(url: URL) {
@@ -570,7 +729,7 @@ struct ExportView: View {
 
     // MARK: - Current selection helpers
 
-    /// Client + service date + service filter. Not everything here bills; see `selection`.
+    /// Client + billing date + service filter. Not everything here bills; see `selection`.
     private var inScopeEntries: [Entry] {
         switch mode {
         case .singleMonth: return entriesForSingleMonth
@@ -661,7 +820,7 @@ struct ExportView: View {
     private var entriesForSingleMonth: [Entry] {
         guard let c = selectedClient.live else { return [] }
         let range = monthStart.bdStartOfMonth ... monthStart.bdEndOfMonth
-        let base = allEntries.filter { $0.client?.persistentModelID == c.persistentModelID && range.contains($0.serviceDate) }
+        let base = allEntries.filter { $0.client?.persistentModelID == c.persistentModelID && range.contains($0.billingDate) }
         return applyingServiceFilter(base)
     }
 
@@ -669,7 +828,7 @@ struct ExportView: View {
         guard let c = selectedClient.live else { return [] }
         let start = min(monthStart.bdStartOfMonth, monthEnd.bdStartOfMonth)
         let end   = max(monthStart.bdEndOfMonth, monthEnd.bdEndOfMonth)
-        let base = allEntries.filter { $0.client?.persistentModelID == c.persistentModelID && $0.serviceDate >= start && $0.serviceDate <= end }
+        let base = allEntries.filter { $0.client?.persistentModelID == c.persistentModelID && $0.billingDate >= start && $0.billingDate <= end }
         return applyingServiceFilter(base)
     }
 
@@ -677,7 +836,7 @@ struct ExportView: View {
         guard let c = selectedClient.live else { return [] }
         let start = min(rangeStart, rangeEnd)
         let end   = max(rangeStart, rangeEnd)
-        let base = allEntries.filter { $0.client?.persistentModelID == c.persistentModelID && $0.serviceDate >= start && $0.serviceDate <= end }
+        let base = allEntries.filter { $0.client?.persistentModelID == c.persistentModelID && $0.billingDate >= start && $0.billingDate <= end }
         return applyingServiceFilter(base)
     }
 
@@ -742,13 +901,13 @@ struct ExportView: View {
             if useQuickBooksHeaders {
                 let cal = Calendar(identifier: .gregorian)
                 let groups = Dictionary(grouping: entries) { (e: Entry) -> Date in
-                    let comps = cal.dateComponents([.year, .month], from: e.serviceDate)
-                    return cal.date(from: comps) ?? e.serviceDate
+                    let comps = cal.dateComponents([.year, .month], from: e.billingDate)
+                    return cal.date(from: comps) ?? e.billingDate
                 }
                 let months = groups.keys.sorted()
                 var urls: [URL] = []
                 for m in months {
-                    let monthEntries = (groups[m] ?? []).sorted { $0.serviceDate < $1.serviceDate }
+                    let monthEntries = (groups[m] ?? []).sorted { $0.billingDate < $1.billingDate }
                     let invNo = InvoiceNumberManager.nextAndAdvance()
                     let url = CSVExporter.exportQuickBooksSingleInvoice(entries: monthEntries, client: c, terms: "Due on receipt", invoiceDate: Date(), forceInvoiceNo: invNo)
                     urls.append(url)
@@ -767,7 +926,7 @@ struct ExportView: View {
                 var urls: [URL] = []
                 for m in months {
                     let start = m.bdStartOfMonth, end = m.bdEndOfMonth
-                    let monthEntries = entries.filter { $0.serviceDate >= start && $0.serviceDate <= end }
+                    let monthEntries = entries.filter { $0.billingDate >= start && $0.billingDate <= end }
                     // A month with nothing billable gets no CSV and no empty invoice record.
                     guard !monthEntries.isEmpty else { continue }
                     let name = "\(c.name)_\(m.yearMonthLabel)"
@@ -887,8 +1046,8 @@ struct ExportView: View {
     private func previewSection(_ sel: ExportSelection) -> some View {
         Section {
             if sel.billable.isEmpty {
-                Text("Nothing will be invoiced.")
-                    .foregroundStyle(.secondary)
+                Text(selectedClient.live == nil ? "Pick a client to see what will be invoiced." : "Nothing will be invoiced.")
+                    .foregroundStyle(theme.secondaryText)
             } else {
                 ForEach(sel.billable, id: \.persistentModelID) { e in
                     previewRow(e, skipped: nil)
@@ -908,7 +1067,7 @@ struct ExportView: View {
                         Text("Not included")
                         Spacer()
                         Text(notIncludedSummary(sel))
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption).foregroundStyle(theme.secondaryText)
                     }
                 }
             }
@@ -927,25 +1086,27 @@ struct ExportView: View {
     }
 
     /// `skipped` is nil for a billable line, or why the line was left out.
+    /// Leads with the description, which is the invoice line the client sees.
+    /// The client is the one picked above, so it isn't repeated per row.
     private func previewRow(_ e: Entry, skipped: SkipReason?) -> some View {
         NavigationLink { EditEntryView(entry: e) } label: {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
                         if skipped == .alreadyInvoiced {
                             Image(systemName: "circle.fill")
                                 .font(.system(size: 6))
-                                .foregroundStyle(.green)
+                                .foregroundStyle(theme.success)
                                 .accessibilityLabel("Invoiced")
                         }
-                        Text(e.clientName).font(.headline)
+                        Text(e.detail.isEmpty ? "No description" : e.detail)
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(e.detail.isEmpty ? theme.mutedText : theme.primaryText)
+                            .lineLimit(2)
                     }
-                    if !e.detail.isEmpty {
-                        Text(e.detail)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+                    Text("\(e.service) · \(e.billingDate.formatted(.dateTime.month(.abbreviated).day()))")
+                        .font(.caption)
+                        .foregroundStyle(theme.secondaryText)
                     switch skipped {
                     case .notDone:
                         Text("Not done · \(e.status.displayLabel)")
@@ -954,17 +1115,20 @@ struct ExportView: View {
                     case .alreadyInvoiced:
                         Text("Already invoiced")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(theme.secondaryText)
                     case nil:
                         EmptyView()
                     }
                 }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text(e.service)
-                    Text(e.serviceDate, format: .dateTime.year().month().day())
-                        .foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text(e.billableAmount, format: .currency(code: currencyCode))
+                        .monospacedDigit()
+                        .foregroundStyle(skipped == nil ? theme.primaryText : theme.mutedText)
+                    Text("\(e.hours, specifier: "%.2f")h")
                         .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(theme.secondaryText)
                 }
             }
         }
@@ -972,46 +1136,41 @@ struct ExportView: View {
 
     // MARK: - Agenda export (includes notes when toggle is on)
 
-    private func exportAgenda() {
+    /// The agenda exactly as Export and Copy produce it. Nil when the scope is
+    /// one client and none is picked.
+    private func currentAgendaText() -> String? {
         let format = agendaFormatRaw // "plain" | "markdown"
-        let ext = (format == "markdown") ? "md" : "txt"
-
         if agendaScopeRaw == "selectedClient" {
-            guard let c = selectedClient.live else { return }
-            let text = agendaText(for: c, format: format)
-            let url  = writeText(text, suggestedName: "\(safeFilename(c.name))_Agenda.\(ext)")
-            sharePayload = SharePayload(items: [url])
-        } else {
-            // allClients
-            let sorted = clients.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-            var blocks: [String] = []
-            for c in sorted {
-                let (todos, inProg, done) = agendaLists(for: c)
-                if todos.isEmpty && inProg.isEmpty && done.isEmpty { continue }
-                blocks.append(agendaText(for: c, format: format))
-            }
-            let allText = blocks.joined(separator: "\n\n")
-            let url = writeText(allText, suggestedName: "Agenda.\(ext)")
-            sharePayload = SharePayload(items: [url])
+            guard let c = selectedClient.live else { return nil }
+            return agendaText(for: c, format: format)
         }
+        // allClients
+        let sorted = clients.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        var blocks: [String] = []
+        for c in sorted {
+            let (todos, inProg, done) = agendaLists(for: c)
+            if todos.isEmpty && inProg.isEmpty && done.isEmpty { continue }
+            blocks.append(agendaText(for: c, format: format))
+        }
+        return blocks.joined(separator: "\n\n")
+    }
+
+    private func exportAgenda() {
+        guard let text = currentAgendaText() else { return }
+        let ext = (agendaFormatRaw == "markdown") ? "md" : "txt"
+        let name: String
+        if agendaScopeRaw == "selectedClient", let c = selectedClient.live {
+            name = "\(safeFilename(c.name))_Agenda.\(ext)"
+        } else {
+            name = "Agenda.\(ext)"
+        }
+        let url = writeText(text, suggestedName: name)
+        sharePayload = SharePayload(items: [url])
     }
 
     private func copyAgendaToClipboard() {
-        let format = agendaFormatRaw
-        var text = ""
-        if agendaScopeRaw == "selectedClient" {
-            if let c = selectedClient.live { text = agendaText(for: c, format: format) }
-        } else {
-            let sorted = clients.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-            var blocks: [String] = []
-            for c in sorted {
-                let (todos, inProg, done) = agendaLists(for: c)
-                if todos.isEmpty && inProg.isEmpty && done.isEmpty { continue }
-                blocks.append(agendaText(for: c, format: format))
-            }
-            text = blocks.joined(separator: "\n\n")
-        }
-        if !text.isEmpty { UIPasteboard.general.string = text }
+        guard let text = currentAgendaText(), !text.isEmpty else { return }
+        UIPasteboard.general.string = text
     }
 
     private func agendaText(for client: Client, format: String) -> String {

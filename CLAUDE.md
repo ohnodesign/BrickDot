@@ -127,8 +127,8 @@ date range, client, sort) under a name so it can be applied with one tap
 from a chip row (Home/ClientDetail) or from the iPad/Mac sidebar.
 
 ### EntryListView filter/sort types (`Views/EntryListView.swift`)
-`EntryCategory` (all / quickCaptures / done — single-select, segmented
-control), `FilterType` (starred / inProgress / overdue / todo — ANDed
+`EntryCategory` (today / all / quickCaptures / done — single-select, segmented
+control; Home defaults to today, ClientDetail to all), `FilterType` (starred / inProgress / overdue / todo — ANDed
 together, from the Filter sheet), `DateQuickPick` (today / thisWeek /
 thisMonth, or a custom range), `SortOption` (recent / dueDate / client).
 All three enums are `String`-backed so `SavedSearch` can persist them.
@@ -196,6 +196,14 @@ Preference keys live near their usage (e.g. `AppPrefsKey` in
 `SettingsView.swift`, `OnboardingPrefs` in `HomeView.swift`) rather than
 one central enum — grep before adding a new key in case one already
 covers it.
+
+UserDefaults never leaves the device. The **service list and the
+bill-on-completion defaults** are the exception that syncs: `ServiceListSync`
+(`Constants.swift`) mirrors both to iCloud key-value storage (entitlement
+`ubiquity-kvstore-identifier`). Until a device has received another device's
+list once it merges (union) rather than replacing, so the first sync can't drop
+anyone's services; after that iCloud's copy wins, so deletions propagate. Added
+2026-10-16 after the iPhone showed five services while the Mac had the full list.
 
 ## AI Coach and the Claude Bridge
 
@@ -308,7 +316,8 @@ drifts from the money as soon as anything is written off or bundled. The
 entry-side number is labelled `unlinked_`, because an entry with no invoice
 link is unlinked, not unpaid.
 
-Both date that money by **service date, not invoice date**. Michael bills in
+Both date that money by **billing date (service date, or completion date for
+bill-on-completion work), not invoice date**. Michael bills in
 batches, sometimes months late — December 2025 work went out on an invoice
 dated August 2026 — so filtering by invoice date turns "Year to Date" into a
 chart of back-billing rather than of the year's work. Line-item attribution
@@ -317,6 +326,98 @@ also lets an invoice straddling a month boundary land on both sides of it.
 The consequence, and it is the thing to remember before "fixing" this: these
 totals will **not** tie out to a QuickBooks report for the same date range,
 because QuickBooks dates revenue by invoice. That is the intended trade.
+
+## Billing date (service date vs completion)
+
+Added 2026-10-15. A shoot bills on the shoot date even though galleries and
+video take weeks; a brochure bills only once it's finished. `Entry.billingDate`
+is `serviceDate`, or `completedAt` when `billOnCompletion` is set — and is the
+date that decides **which month** a line bills in. Before this, the
+`billOnCompletion` toggle only changed the date printed on the CSV/PDF line
+while everything else picked the month by `serviceDate`, so a brochure started
+in October and finished in November fell between both months' exports.
+
+- **Uses `billingDate`:** `CSVExporter` (line date, per-month grouping, sort),
+  `InvoicePDFRenderer`, `createInvoice` since/until, `getClientSummary`
+  invoiced money, Client Profitability, and `ExportView`'s scope (the
+  `entriesFor*` filters that feed `selection`, so Preview, Stats and the
+  billable/skipped split agree) and multi-month grouping. An unfinished
+  completion-billed line has no `completedAt`, so it sits under its service
+  month and shows there as "not Done".
+- **Per-service default:** Settings ▸ Services has a chip per service
+  ("Service date" / "When done"), stored in `Constants.completionServices`.
+  `Entry.init`'s `billOnCompletion` is `Bool?`; nil means the service's
+  default, so Quick Capture, the Coach and the bridge all pick it up.
+  `CSVImporter` passes false explicitly (billing records are already dated).
+- The editor shows `BillOnPicker` (Bill on: Service date | Completion, with the
+  month it lands in); rows show "Bills Oct 3" / "Bills when done".
+- `serviceDate` keeps its meaning (the day the work happened / the shoot), so
+  `addTime`'s anchoring of multi-day jobs is unchanged.
+
+## Daily plan (Franklin Planner roll-forward)
+
+Added 2026-10-15 (`Views/DailyPlanView.swift`). Michael's paper habit was moving
+every open todo to the next day, so nothing went overdue and every item got
+looked at daily. The app splits that into two halves:
+
+- **Silent roll-forward.** `DailyPlan.rollForward` runs on every activation
+  (`BrickDotApp`, and again when the sheet opens) and sets `dueDate = today` on
+  any open item due earlier. **Only `dueDate` moves — never `serviceDate`**,
+  which decides the invoice month. It is idempotent, so every device runs it and
+  CloudKit converges. Undated items are left alone. There is no carry count, by
+  choice: Michael found the idea of tracking slips depressing.
+- **Morning plan = stars.** A star (`isImportant`) now means "doing this today".
+  The plan opens by itself on the first activation of the day — a sheet on
+  iPhone, the detail pane on iPad/Mac (`SidebarDestination.plan`) so it resizes
+  with the window; a Catalyst sheet can't be resized. Later dismisses it for the
+  day; the Home toolbar ☑ and the sidebar "Plan Today" row reopen it. Each row
+  has a ⋯ menu (also right-click): Edit…, Mark Done, Due Tomorrow / Next Week,
+  Clear Due Date. It shows yesterday's stars to keep or drop, the Coach's picks with
+  a reason each (one forced-tool call, `DailyPlanCoach`, numbered items rather
+  than persistent ids), then everything else. No key or a failed call just
+  shows the plain list — the sheet never waits on the network. "Talk it through
+  with Coach" saves and opens the Coach chat with a plan request.
+- **A due date arriving stars the item — once.** `rollForward` also stars any
+  open item whose due date has arrived and records it in
+  `Entry.autoStarredOn`; a carried item is marked handled for its new date, so
+  unstarring sticks and a second device doesn't re-star. The first run seeded
+  everything already due as handled (`dailyPlan.autoStarSeeded`) so the day's
+  existing plan wasn't overruled. Setting a due date is therefore how you put
+  something on a future day's page. `autoStarredOn` is in the Backup DTO; a
+  backup from before it existed restores arrived due dates as already handled
+  (`Backup.restoredAutoStarredOn`), so a restore never stars anything.
+- **Home's Today tab** (`EntryCategory.today`, the default on Home) is that
+  page: starred open work plus starred items finished today, ticked and struck
+  through, with "2 of 5 done" and a Plan / Re-plan card. Mirrored in
+  `SavedSearch.matchingEntries`. Dashboard pills / the sidebar TODAY card:
+  Today (done/total), Running, Logged today, This Week. `BuiltInView` is just
+  `today` and `running` now.
+- **Due Today is retired too** — same treatment as Overdue below, except
+  `SavedSearch.filters` maps it to starred rather than dropping it.
+- **Overdue is retired.** The badge counts open starred items, the 9am
+  notification is "Plan your day" (tomorrow's once today is planned; the pref
+  key is still `notifications.overdue`), and the Overdue built-in view became
+  Starred. `FilterType.overdue` stays as a case so saved searches that stored
+  it still decode — `SavedSearch.filters` drops it and the filter sheet uses
+  `FilterType.selectable`. Don't delete the case.
+
+## Hours: quarter-hour rounding
+
+Added 2026-10-16. Every way time enters the app rounds to the nearest 0.25 h
+through `BillableHours.rounded` (`Views/TimeFormatting.swift`): timer stops
+(row swipe, RunningTimerBar, editor Pause & Add, Coach/bridge `stopTimer`),
+time-log add/edit fields and steppers, template default hours, Quick Capture
+parsing, and the Coach/bridge `addTime`, `createTask` minutes and `updateTask`
+hours. Rounding is per session, so **an entry's total is the sum of its rounded
+logs**; any session above zero bills **at least 0.25 h** (a 3-minute call is
+15 minutes, and so is a timer started and stopped by accident). The old
+5/10/15-minute Settings picker is gone. Data logged before this keeps its exact
+values: there was no migration.
+
+Display uses `Double.hoursText`: 2.75, 2.5, 2 (exact, no padded zeros). Don't
+write `%.1f` for hours again, because it showed 2.75 as 2.8. Exports
+(`CSVExporter`, `InvoicePDFRenderer`, `AgendaExporter`) keep their own
+formatting, and `ExportView` still uses `%.2f`.
 
 ## Open Items / Known Tradeoffs
 
@@ -386,9 +487,9 @@ assuming it's current.
   rawValue is still `"To Do"` — don't assume the two match when reading
   copy or writing tests.
 - **Two different dates decide where an entry appears.** Anything
-  billing-related keys off `serviceDate`: `ExportView` (lines 524/532/540/602),
-  `CSVExporter.export*` month grouping, and `createInvoice`'s `since`/`until`
-  in `CoachToolWriter`. But `SavedSearch.relevantDate` uses
+  billing-related keys off `billingDate` (see "Billing date" above):
+  `ExportView`, `CSVExporter.export*` month grouping, and `createInvoice`'s
+  `since`/`until` in `CoachToolWriter`. But `SavedSearch.relevantDate` uses
   `completedAt ?? serviceDate` **for the `.done` category only**. So a done
   entry with a backdated `serviceDate` invoices in the right month yet
   disappears from a date search for that month, surfacing under its

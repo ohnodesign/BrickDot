@@ -98,7 +98,7 @@ actor AIService {
         Here is their current task and time data:
         \(taskJSON)
         When helping \(userRef):
-        - Prioritize based on what's overdue, stalled, or time-sensitive
+        - Prioritize based on what's stalled, waiting on a reply, or time-sensitive
         - Group suggestions by client or task type when it makes sense
         - Flag anything that looks like it's been sitting too long without activity
         - Keep responses concise — they're usually checking in quickly between tasks
@@ -137,8 +137,17 @@ actor AIService {
         (yyyy-MM-dd) when the work happened on an earlier day. addSubtask with
         done=true records something already finished.
 
-        Starring marks a task high priority; it shows a star in the entry list and
-        the user can isolate starred work with the Starred filter.
+        \(userRef) plans each day the way a Franklin Planner does. A star means the
+        task is picked for today ("priority": "high" in the data); each morning a
+        plan sheet shows yesterday's stars to keep or drop and asks what else
+        needs doing. An item is also starred automatically, once, on the day its
+        due date arrives, so setting a due date is how to put something on a
+        future day's page. Star and unstar freely to shape today's plan. Open tasks'
+        due dates roll forward to today every morning, so nothing is ever
+        overdue — a due date of today may mean the task was carried from an
+        earlier day. Never call anything "overdue", and don't treat a carried
+        task as a failure. If asked to help plan the day, recommend a short list
+        to star, give a one-line reason each, and star them.
 
         Status values are "to_do", "in_progress" and "done". For updateDueDate use
         shift="tomorrow"/"nextWeek"/"clear", or dueDate (yyyy-MM-dd).

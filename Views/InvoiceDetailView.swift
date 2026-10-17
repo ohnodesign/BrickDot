@@ -247,7 +247,7 @@ fileprivate struct InvoiceItemRow: View {
                     .lineLimit(1)
             }
             HStack(spacing: 8) {
-                Text("\(entry.hours, specifier: "%.2f")h")
+                Text("\(entry.hours.hoursText)h")
                 Text("×")
                 Text(entry.rate, format: .currency(code: Locale.current.currency?.identifier ?? "USD"))
                 Spacer()

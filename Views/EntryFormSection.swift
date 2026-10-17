@@ -317,7 +317,7 @@ private struct ProgressSection: View {
                         .foregroundStyle(.secondary)
                 }
                 Button {
-                    let add = runningElapsedHours
+                    let add = BillableHours.rounded(runningElapsedHours)
                     hours += add
                     timerStartedAt = nil
                     onPauseAndAdd(add)

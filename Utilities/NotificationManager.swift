@@ -34,7 +34,7 @@ struct NotificationManager {
             scheduleDueTodayNotifications(open)
         }
         if defaults.object(forKey: AppPrefsKey.notifyOverdue) == nil || defaults.bool(forKey: AppPrefsKey.notifyOverdue) {
-            scheduleOverdueNotification(open)
+            schedulePlanDayNotification(open)
         }
         if defaults.object(forKey: AppPrefsKey.notifyCOMMReply) == nil || defaults.bool(forKey: AppPrefsKey.notifyCOMMReply) {
             scheduleCOMMReminders(open)
@@ -46,15 +46,12 @@ struct NotificationManager {
         updateBadge(open)
     }
 
-    // MARK: - Badge (overdue count)
+    // MARK: - Badge (today's stars)
 
+    /// Open starred items — what's left of today's plan. This was the overdue
+    /// count until due dates started rolling forward daily (`DailyPlan`).
     private func updateBadge(_ openEntries: [Entry]) {
-        let now = Date()
-        let overdueCount = openEntries.filter { e in
-            guard let due = e.dueDate else { return false }
-            return due < Calendar.current.startOfDay(for: now)
-        }.count
-        center.setBadgeCount(overdueCount)
+        center.setBadgeCount(openEntries.filter(\.isImportant).count)
     }
 
     // MARK: - Due Today
@@ -120,32 +117,34 @@ struct NotificationManager {
         center.add(request)
     }
 
-    // MARK: - Overdue
+    // MARK: - Plan your day
 
-    private func scheduleOverdueNotification(_ entries: [Entry]) {
-        let now = Date()
-        let overdue = entries.filter { e in
-            guard let due = e.dueDate else { return false }
-            return due < Calendar.current.startOfDay(for: now)
-        }
-
-        guard !overdue.isEmpty else { return }
+    /// 9am nudge to open the morning plan. Replaces the overdue notification:
+    /// due dates roll forward daily, so nothing is ever overdue any more.
+    /// Once today is planned, the next one is tomorrow's.
+    private func schedulePlanDayNotification(_ entries: [Entry]) {
+        guard !entries.isEmpty else { return }
+        let cal = Calendar.current
 
         let content = UNMutableNotificationContent()
-        content.title = "Overdue Items"
-        if overdue.count == 1, let e = overdue.first {
-            content.body = "\(e.service) for \(e.clientName): \(e.detail.isEmpty ? "past due" : e.detail)"
-        } else {
-            content.body = "You have \(overdue.count) overdue items that need attention."
-        }
+        content.title = "Plan your day"
+        let starred = entries.filter(\.isImportant).count
+        content.body = starred > 0
+            ? "\(starred) starred from before. Pick what needs doing today."
+            : "Pick what needs doing today."
         content.sound = .default
 
-        var morning = DateComponents()
-        morning.hour = 9
-        morning.minute = 0
-        let trigger = UNCalendarNotificationTrigger(dateMatching: morning, repeats: false)
-        let request = UNNotificationRequest(identifier: "overdue", content: content, trigger: trigger)
-        center.add(request)
+        var when: DateComponents
+        if DailyPlan.plannedToday,
+           let tomorrow = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: Date())) {
+            when = cal.dateComponents([.year, .month, .day], from: tomorrow)
+        } else {
+            when = DateComponents()
+        }
+        when.hour = 9
+        when.minute = 0
+        let trigger = UNCalendarNotificationTrigger(dateMatching: when, repeats: false)
+        center.add(UNNotificationRequest(identifier: "plan-day", content: content, trigger: trigger))
     }
 
     // MARK: - COMM Needs Reply

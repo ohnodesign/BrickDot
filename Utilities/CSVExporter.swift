@@ -42,7 +42,8 @@ struct CSVExporter {
         for month in months {
             let start = month.startOfMonth
             let end   = month.endOfMonth
-            let monthEntries = entries.filter { $0.serviceDate >= start && $0.serviceDate <= end }
+            // By billing date, so a bill-on-completion line lands in the month it was finished.
+            let monthEntries = entries.filter { $0.billingDate >= start && $0.billingDate <= end }
             let name = "\(clientName)_\(month.yearMonthLabel)"
             let url = export(entries: monthEntries, fileName: name, headers: headers)
             urls.append(url)
@@ -53,7 +54,7 @@ struct CSVExporter {
     /// Builds one row for your legacy/simple exports (non-QuickBooks).
     private static func makeRow(for e: Entry, columns: [String]) -> String {
         let df = DateFormatter.iso8601Day
-        let billingDate = e.billOnCompletion ? (e.completedAt ?? e.serviceDate) : e.serviceDate
+        let billingDate = e.billingDate
         let values: [String] = columns.map { col in
             switch col {
             case "Service Date", "TxnDate":
@@ -133,7 +134,7 @@ struct CSVExporter {
 
         var rows: [String] = [qbImportHeader]
 
-        for e in entries.sorted(by: { $0.serviceDate < $1.serviceDate }) {
+        for e in entries.sorted(by: { $0.billingDate < $1.billingDate }) {
             let qty: String
             if e.hours == 0 {
                 qty = ""  // Match user's pattern: empty when no hours
@@ -145,7 +146,7 @@ struct CSVExporter {
                 qty = formatted
             }
 
-            let billingDate = e.billOnCompletion ? (e.completedAt ?? e.serviceDate) : e.serviceDate
+            let billingDate = e.billingDate
             let serviceDate = qbDF.string(from: billingDate)
             let description = descriptionWithSubtasks(e)
             let expense = e.expenseTotal

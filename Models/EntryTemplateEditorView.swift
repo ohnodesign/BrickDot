@@ -1,163 +1,175 @@
 import SwiftUI
 import SwiftData
 
+/// Creates (`template == nil`) or edits a client's entry template.
+///
+/// Edits a draft and writes only on Save. The previous editor bound straight to
+/// the model and saved each subtask change as it happened, so Cancel could not
+/// undo a subtask add, delete or reorder, and Save only lit up when the subtask
+/// count changed. Callers supply the NavigationStack.
 struct EntryTemplateEditorView: View {
-    @Environment(\.modelContext) private var modelContext
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var ctx
+    @Environment(\.appTheme) private var theme
 
-    @Bindable var template: EntryTemplate
+    let client: Client
+    let template: EntryTemplate?
+    var onDone: () -> Void
 
-    // Track if changes have been made
-    @State private var hasChanges: Bool = false
+    @State private var draft = Snapshot()
+    @State private var original: Snapshot? = nil
+    @State private var confirmDiscard = false
 
-    // Store original values to detect changes
-    @State private var originalName: String = ""
-    @State private var originalService: String = ""
-    @State private var originalDetail: String = ""
-    @State private var originalNotes: String = ""
-    @State private var originalDefaultHours: Double = 0
-    @State private var originalSubtaskCount: Int = 0
+    /// Everything the editor can change, so "has changes" is one comparison.
+    private struct Snapshot: Equatable {
+        var name = ""
+        var service = ""
+        var detail = ""
+        var notes = ""
+        var defaultHours: Double = 0
+        var subtasks: [TemplateSubtaskDraft] = []
+
+        static func == (a: Snapshot, b: Snapshot) -> Bool {
+            a.name == b.name && a.service == b.service && a.detail == b.detail &&
+            a.notes == b.notes && a.defaultHours == b.defaultHours &&
+            a.subtasks.map(\.title) == b.subtasks.map(\.title) &&
+            a.subtasks.map(\.existingID) == b.subtasks.map(\.existingID)
+        }
+    }
+
+    private var hasChanges: Bool { original.map { $0 != draft } ?? false }
+    private var nameIsEmpty: Bool { draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// The service list, plus the template's own service if it has since been
+    /// removed from Settings, so the picker never shows blank.
+    private var serviceOptions: [String] {
+        var list = Constants.services
+        if !draft.service.isEmpty, !list.contains(draft.service) { list.append(draft.service) }
+        return list
+    }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("Details") {
-                    TextField("Name", text: $template.name)
-                        .onChange(of: template.name) { _, _ in checkForChanges() }
-
-                    Picker("Service", selection: $template.service) {
-                        ForEach(Constants.services, id: \.self) { service in
-                            Text(service).tag(service)
-                        }
-                    }
-                    .onChange(of: template.service) { _, _ in checkForChanges() }
-
-                    TextField("Detail", text: $template.detail, axis: .vertical)
-                        .lineLimit(2...5)
-                        .onChange(of: template.detail) { _, _ in checkForChanges() }
-
-                    TextField("Notes", text: $template.notes, axis: .vertical)
-                        .lineLimit(2...5)
-                        .onChange(of: template.notes) { _, _ in checkForChanges() }
-
-                    HStack {
-                        Text("Default Hours")
-                        Spacer()
-                        TextField("0", value: $template.defaultHours, formatter: NumberFormatter.decimal)
-                            .keyboardType(.decimalPad)
-                            .multilineTextAlignment(.trailing)
-                            .frame(maxWidth: 120)
-                            .onChange(of: template.defaultHours) { _, _ in checkForChanges() }
-                    }
+        Form {
+            Section {
+                TextField("Template Name", text: $draft.name)
+                Picker("Service", selection: $draft.service) {
+                    ForEach(serviceOptions, id: \.self) { Text($0).tag($0) }
                 }
-
-                SubtasksSectionView(template: template)
-                    .onChange(of: template.subtasksList.count) { _, _ in checkForChanges() }
+                HStack {
+                    Text("Default Hours")
+                    Spacer()
+                    TextField("0", value: $draft.defaultHours, format: .number.precision(.fractionLength(0...2)))
+                        .keyboardType(.decimalPad)
+                        .multilineTextAlignment(.trailing)
+                        .frame(maxWidth: 100)
+                }
+            } header: {
+                Text("Template")
             }
-            .navigationTitle("Entry Template")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        revertChanges()
-                        dismiss()
-                    }
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Save Template") {
-                        saveTemplate()
-                    }
-                    .disabled(!hasChanges)
-                    .fontWeight(hasChanges ? .semibold : .regular)
+
+            Section {
+                TextField("Description", text: $draft.detail, axis: .vertical)
+                    .lineLimit(1...4)
+                TextField("Notes", text: $draft.notes, axis: .vertical)
+                    .lineLimit(2...6)
+            } header: {
+                Text("New Entries Start With")
+            } footer: {
+                Text("The description becomes the invoice line. Notes stay internal.")
+            }
+
+            SubtasksSectionView(drafts: $draft.subtasks)
+        }
+        .navigationTitle(template == nil ? "New Template" : "Edit Template")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel") {
+                    if hasChanges { confirmDiscard = true } else { onDone() }
                 }
             }
-            .interactiveDismissDisabled(hasChanges)
-            .onAppear {
-                // Store original values on appear
-                originalName = template.name
-                originalService = template.service
-                originalDetail = template.detail
-                originalNotes = template.notes
-                originalDefaultHours = template.defaultHours
-                originalSubtaskCount = template.subtasksList.count
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Save") { save() }
+                    .fontWeight(.semibold)
+                    .disabled(nameIsEmpty || (template != nil && !hasChanges))
             }
         }
-        .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
+        .interactiveDismissDisabled(hasChanges)
+        .confirmationDialog("Discard changes to this template?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+            Button("Discard Changes", role: .destructive) { onDone() }
+            Button("Keep Editing", role: .cancel) { }
+        }
+        .onAppear(perform: load)
     }
 
-    private func checkForChanges() {
-        hasChanges = template.name != originalName ||
-                     template.service != originalService ||
-                     template.detail != originalDetail ||
-                     template.notes != originalNotes ||
-                     template.defaultHours != originalDefaultHours ||
-                     template.subtasksList.count != originalSubtaskCount
+    private func load() {
+        guard original == nil else { return }
+        var s = Snapshot()
+        if let t = template {
+            s.name = t.name
+            s.service = t.service
+            s.detail = t.detail
+            s.notes = t.notes
+            s.defaultHours = t.defaultHours
+            s.subtasks = t.fetchOrderedSubtasks(in: ctx).map {
+                TemplateSubtaskDraft(title: $0.title, existingID: $0.persistentModelID)
+            }
+        } else {
+            s.service = Constants.services.first ?? ""
+        }
+        draft = s
+        original = s
     }
 
-    private func revertChanges() {
-        template.name = originalName
-        template.service = originalService
-        template.detail = originalDetail
-        template.notes = originalNotes
-        template.defaultHours = originalDefaultHours
-        modelContext.rollback()
-    }
+    private func save() {
+        let t: EntryTemplate
+        if let template {
+            t = template
+        } else {
+            t = EntryTemplate()
+            // Insert before wiring relationships: doing it the other way round
+            // trips a SwiftData assertion.
+            ctx.insert(t)
+            t.client = client
+        }
+        t.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        t.service = draft.service
+        t.detail = draft.detail.trimmingCharacters(in: .whitespacesAndNewlines)
+        t.notes = draft.notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        t.defaultHours = BillableHours.rounded(max(0, draft.defaultHours))
 
-    private func saveTemplate() {
-        try? modelContext.save()
-        dismiss()
-    }
-}
+        // Reconcile subtasks: blank drafts count as deleted.
+        let kept = draft.subtasks.filter { !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let keptIDs = Set(kept.compactMap(\.existingID))
+        let stored = template == nil ? [] : t.fetchOrderedSubtasks(in: ctx)
+        for row in stored where !keptIDs.contains(row.persistentModelID) {
+            ctx.delete(row)
+        }
+        for (idx, d) in kept.enumerated() {
+            let title = d.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let id = d.existingID, let row = stored.first(where: { $0.persistentModelID == id }) {
+                if row.title != title { row.title = title }
+                if row.order != idx { row.order = idx }
+            } else {
+                let row = TemplateSubtask(title: title, order: idx)
+                ctx.insert(row)
+                t.subtasksList.append(row)
+            }
+        }
 
-private extension NumberFormatter {
-    static var decimal: NumberFormatter = {
-        let f = NumberFormatter()
-        f.numberStyle = .decimal
-        f.minimumFractionDigits = 0
-        f.maximumFractionDigits = 2
-        return f
-    }()
+        try? ctx.save()
+        onDone()
+    }
 }
 
 #Preview {
-    ModelPreviewHost()
-}
-
-// Helper view for previews that sets up an in-memory container and seeds sample data.
-private struct ModelPreviewHost: View {
-    @Environment(\.modelContext) private var context
-    @State private var didSeed = false
-
-    @State private var template: EntryTemplate
-
-    init() {
-        // Create minimal sample graph
-        let client = Client(name: "Acme Corp", rate: 0)
-        let template = EntryTemplate(name: "Website Update", service: "WEBUP", client: client)
-        template.subtasksList = [
-            TemplateSubtask(title: "Design review", order: 0, template: template),
-            TemplateSubtask(title: "Implement changes", order: 1, template: template),
-            TemplateSubtask(title: "QA & handoff", order: 2, template: template)
-        ]
-        _template = State(initialValue: template)
+    let container = try! ModelContainer(
+        for: Client.self, EntryTemplate.self, TemplateSubtask.self,
+        configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+    )
+    let client = Client(name: "Acme Corp", rate: 0)
+    container.mainContext.insert(client)
+    return NavigationStack {
+        EntryTemplateEditorView(client: client, template: nil, onDone: {})
     }
-
-    var body: some View {
-        EntryTemplateEditorView(template: template)
-            .modelContainer(for: [EntryTemplate.self, TemplateSubtask.self], inMemory: true)
-            .onAppear {
-                if !didSeed {
-                    // Insert client and template into the in-memory context once
-                    if let client = template.client, client.modelContext == nil {
-                        context.insert(client)
-                    }
-                    if template.modelContext == nil {
-                        context.insert(template)
-                    }
-                    didSeed = true
-                }
-            }
-    }
+    .modelContainer(container)
 }
-

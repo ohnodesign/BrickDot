@@ -135,7 +135,7 @@ struct RunningTimerBar: View {
 
     private func pause(_ entry: Entry) {
         guard entry.timerStartedAt != nil else { return }
-        let elapsed = entry.runningElapsedHoursOrZero
+        let elapsed = BillableHours.rounded(entry.runningElapsedHoursOrZero)
         entry.hours += elapsed
         entry.timeLogsList.append(TimeLog(hours: elapsed, entry: entry))
         entry.timerStartedAt = nil

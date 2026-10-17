@@ -23,6 +23,7 @@ enum ClientInfoCache {
     struct Info {
         let name: String
         let rate: Double
+        let shortcode: String
     }
 
     private static let lock = NSLock()
@@ -61,7 +62,7 @@ enum ClientInfoCache {
         var fresh: [PersistentIdentifier: Info] = [:]
         fresh.reserveCapacity(clients.count)
         for client in clients {
-            fresh[client.persistentModelID] = Info(name: client.name, rate: client.rate)
+            fresh[client.persistentModelID] = Info(name: client.name, rate: client.rate, shortcode: client.shortcode)
         }
         lock.lock()
         cache = fresh

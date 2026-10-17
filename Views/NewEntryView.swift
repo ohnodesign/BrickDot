@@ -21,7 +21,7 @@ struct NewEntryView: View {
     @State private var isImportant: Bool = false
     @State private var dueDate: Date? = nil
     @State private var showDueDatePicker: Bool = false
-    @State private var billOnCompletion: Bool = false
+    @State private var billOnCompletion: Bool = Constants.billsOnCompletion(Constants.services.first ?? "")
 
     // New: notes and pending subtasks for brand new entries
     @State private var notes: String = ""
@@ -53,7 +53,6 @@ struct NewEntryView: View {
     // Force a full form rebuild when we reset (clears focus/child state)
     @State private var formResetKey = UUID()
 
-    @AppStorage("time.roundingIncrement") private var roundingRaw = "min15"
 
     /// Optional hook the caller can use (e.g., to switch tabs after save)
     var onSaved: (() -> Void)? = nil
@@ -119,13 +118,10 @@ struct NewEntryView: View {
                                ),
                                displayedComponents: .date)
                 }
-                Toggle("Bill on Completion", isOn: $billOnCompletion)
-                // Subtext for bill on completion (#7)
-                if billOnCompletion {
-                    Text("Invoice on completion date.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                BillOnPicker(billOnCompletion: $billOnCompletion,
+                             serviceDate: serviceDate,
+                             completedAt: nil,
+                             isDone: status == .done)
             }
 
             // ── Expenses (collapsed by default) (#8) ──
@@ -184,13 +180,13 @@ struct NewEntryView: View {
                                 Stepper(value: Binding(
                                     get: { pendingLogs[idx].hours },
                                     set: { newVal in
-                                        let clamped = max(0.0, min(24.0, newVal))
+                                        let clamped = BillableHours.rounded(max(0.0, min(24.0, newVal)))
                                         let delta = clamped - pendingLogs[idx].hours
                                         pendingLogs[idx].hours = clamped
                                         hours += delta
                                     }
                                 ), in: 0.0...24, step: 0.25) {
-                                    Text("\(pendingLogs[idx].hours, specifier: "%.2f")h")
+                                    Text("\(pendingLogs[idx].hours.hoursText)h")
                                         .fontWeight(.semibold)
                                         .monospacedDigit()
                                 }
@@ -202,12 +198,12 @@ struct NewEntryView: View {
                                         get: { pendingLogs[idx].hours },
                                         set: { newVal in
                                             let clamped = max(0.0, min(24.0, newVal))
-                                            let rounded = applyRounding(clamped)
+                                            let rounded = BillableHours.rounded(clamped)
                                             let delta = rounded - pendingLogs[idx].hours
                                             pendingLogs[idx].hours = rounded
                                             hours += delta
                                         }
-                                    ), format: .number.precision(.fractionLength(2)))
+                                    ), format: .number.precision(.fractionLength(0...2)))
                                     .keyboardType(.decimalPad)
                                     .multilineTextAlignment(.trailing)
                                     .frame(maxWidth: 120)
@@ -226,7 +222,7 @@ struct NewEntryView: View {
                         } label: {
                             HStack {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text("\(log.hours, specifier: "%.2f")h")
+                                    Text("\(log.hours.hoursText)h")
                                         .font(.subheadline).fontWeight(.semibold)
                                     if !log.note.isEmpty {
                                         Text(log.note)
@@ -422,10 +418,9 @@ struct NewEntryView: View {
                 detail = template.detail
                 notes = template.notes
                 if template.defaultHours > 0 {
-                    hours = template.defaultHours
+                    hours = BillableHours.rounded(template.defaultHours)
                 }
-                pendingSubtasks = template.subtasksList
-                    .sorted { $0.order < $1.order }
+                pendingSubtasks = template.fetchOrderedSubtasks(in: ctx)
                     .map { PendingSubtask(title: $0.title) }
             }
         }
@@ -433,6 +428,8 @@ struct NewEntryView: View {
             if let c { rate = c.rate }
         }
         .onChange(of: service) { _, newService in
+            // Each service carries a billing-date default (Settings ▸ Services).
+            billOnCompletion = Constants.billsOnCompletion(newService)
             // Auto-set important for COMM entries (#6)
             if newService == "COMM" {
                 isImportant = true
@@ -450,7 +447,7 @@ struct NewEntryView: View {
         !pendingLogs.isEmpty ||
         isImportant ||
         dueDate != nil ||
-        billOnCompletion ||
+        billOnCompletion != Constants.billsOnCompletion(service) ||
         expenseAmount > 0 ||
         timerStartedAt != nil ||
         status != .todo
@@ -544,7 +541,7 @@ struct NewEntryView: View {
         isImportant    = false
         dueDate        = nil
         showDueDatePicker = false
-        billOnCompletion = false
+        billOnCompletion = Constants.billsOnCompletion(service)
         notes = ""
         expenseAmount = 0
         expenseMarkup = 0
@@ -560,17 +557,6 @@ struct NewEntryView: View {
         formResetKey = UUID()
     }
 
-    private func applyRounding(_ hours: Double) -> Double {
-        let incrementMinutes: Double
-        switch roundingRaw {
-        case "min5": incrementMinutes = 5
-        case "min10": incrementMinutes = 10
-        default: incrementMinutes = 15
-        }
-        let minutes = hours * 60.0
-        let roundedMinutes = (minutes / incrementMinutes).rounded() * incrementMinutes
-        return max(0.0, min(24.0, roundedMinutes / 60.0))
-    }
 }
 
 private struct NewTimeLogEditor: View {
@@ -586,7 +572,7 @@ private struct NewTimeLogEditor: View {
                 Stepper(value: $hours, in: 0.25...24, step: 0.25) {
                     HStack {
                         Text("Hours"); Spacer();
-                        Text("\(hours, specifier: "%.2f")h").monospacedDigit().foregroundStyle(.secondary)
+                        Text("\(hours.hoursText)h").monospacedDigit().foregroundStyle(.secondary)
                     }
                 }
                 TextField("Note (optional)", text: $note)

@@ -83,7 +83,8 @@ enum CoachToolExecutor {
             guard let minutes = call.double("minutes"), minutes != 0 else {
                 return "No amount of time was specified."
             }
-            let hours = minutes / 60
+            // Quarter-hour billing: the log, and so the task total, is rounded here.
+            let hours = BillableHours.rounded(minutes / 60)
             let when = call.string("date").flatMap(CoachToolFormat.parseDate) ?? Date()
             let hadLogs = !e.timeLogsList.isEmpty
             let log = TimeLog(addedAt: when, hours: hours, note: call.string("note") ?? "", entry: e)
@@ -112,7 +113,8 @@ enum CoachToolExecutor {
             if !move, dated, !Calendar.current.isDate(when, equalTo: e.serviceDate, toGranularity: .month) {
                 spanNote = " Note: this log is in a different month from the task's service date (\(CoachToolFormat.day(e.serviceDate))), which is the date it will invoice under."
             }
-            return "Logged \(CoachToolFormat.duration(minutes)) to \"\(CoachToolFormat.name(e))\" on \(CoachToolFormat.day(when)). Task total is now \(CoachToolFormat.duration(e.hours * 60)).\(spanNote)"
+            let roundNote = hours * 60 == minutes ? "" : " (\(CoachToolFormat.duration(minutes)) rounded to the quarter hour)"
+            return "Logged \(CoachToolFormat.duration(hours * 60))\(roundNote) to \"\(CoachToolFormat.name(e))\" on \(CoachToolFormat.day(when)). Task total is now \(CoachToolFormat.duration(e.hours * 60)).\(spanNote)"
 
         case "addSubtask":
             guard let e = resolver.entry(call.string("taskId") ?? "") else { return notFoundID }
@@ -154,7 +156,7 @@ enum CoachToolExecutor {
             let detail = (call.string("description") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !detail.isEmpty else { return "A task needs a description." }
             let status = call.string("status").flatMap(CoachToolFormat.statusFrom) ?? .todo
-            let minutes = call.double("minutes") ?? 0
+            let minutes = BillableHours.rounded((call.double("minutes") ?? 0) / 60) * 60
             // An explicit service date is the date every billing view and export
             // reads, so back-filled work has to be able to set it at creation —
             // logging time afterwards to drag the date across is a workaround
@@ -171,7 +173,8 @@ enum CoachToolExecutor {
                 status: status,
                 completedAt: status == .done ? serviceDate : nil,
                 notes: call.string("notes") ?? "",
-                dueDate: call.string("dueDate").flatMap(CoachToolFormat.parseDate)
+                dueDate: call.string("dueDate").flatMap(CoachToolFormat.parseDate),
+                billOnCompletion: call.bool("billOnCompletion")   // nil = service default
             )
             if let expense = call.double("expenseAmount") {
                 entry.expenseAmount = expense
@@ -231,12 +234,14 @@ enum CoachToolExecutor {
                 billable = resolver.entries(ids).filter { $0.invoice == nil }
             } else {
                 billable = all.filter { $0.client?.persistentModelID == clientID && $0.invoice == nil }
+                // By billing date: a brochure billed on completion belongs to
+                // the month it was finished, not the month it was started.
                 if let since = call.string("since").flatMap(CoachToolFormat.parseDate) {
-                    billable = billable.filter { $0.serviceDate >= since }
+                    billable = billable.filter { $0.billingDate >= since }
                 }
                 if let until = call.string("until").flatMap(CoachToolFormat.parseDate),
                    let end = Calendar.current.date(byAdding: .day, value: 1, to: until) {
-                    billable = billable.filter { $0.serviceDate < end }
+                    billable = billable.filter { $0.billingDate < end }
                 }
             }
 
@@ -270,7 +275,7 @@ enum CoachToolExecutor {
         case "stopTimer":
             guard let e = resolver.entry(call.string("taskId") ?? "") else { return notFoundID }
             guard let started = e.timerStartedAt else { return "No timer is running on that task." }
-            let elapsed = Date().timeIntervalSince(started) / 3600
+            let elapsed = BillableHours.rounded(Date().timeIntervalSince(started) / 3600)
             let log = TimeLog(hours: elapsed, entry: e)
             context.insert(log)
             e.timeLogsList.append(log)
@@ -336,7 +341,7 @@ enum CoachToolExecutor {
             let newDetail = call.string("description")?.trimmingCharacters(in: .whitespacesAndNewlines)
             let newService = call.string("service")?.trimmingCharacters(in: .whitespacesAndNewlines)
             let newRate = call.double("rate")
-            let newHours = call.double("hours")
+            let newHours = call.double("hours").map(BillableHours.rounded)
             let newDate = call.string("serviceDate").flatMap(CoachToolFormat.parseDate)
             let newBillOnCompletion = call.bool("billOnCompletion")
 
@@ -493,11 +498,11 @@ enum CoachToolExecutor {
         case "stop_timer":
             guard let e = resolver.findByDescription(call.string("task_description") ?? "") else { return notFound(call) }
             guard let started = e.timerStartedAt else { return "No timer running on that task." }
-            let elapsed = Date().timeIntervalSince(started) / 3600
+            let elapsed = BillableHours.rounded(Date().timeIntervalSince(started) / 3600)
             e.hours += elapsed
             e.timeLogsList.append(TimeLog(hours: elapsed, entry: e))
             e.timerStartedAt = nil
-            return "Stopped timer on \"\(CoachToolFormat.name(e))\" — logged \(Int(elapsed * 60)) min."
+            return "Stopped timer on \"\(CoachToolFormat.name(e))\" — logged \(CoachToolFormat.duration(elapsed * 60))."
 
         case "mark_done":
             guard let e = resolver.findByDescription(call.string("task_description") ?? "") else { return notFound(call) }
@@ -507,10 +512,10 @@ enum CoachToolExecutor {
         case "add_time":
             guard let e = resolver.findByDescription(call.string("task_description") ?? "") else { return notFound(call) }
             let minutes = Double(call.string("minutes") ?? "0") ?? 0
-            let hours = minutes / 60
+            let hours = BillableHours.rounded(minutes / 60)
             e.hours += hours
             e.timeLogsList.append(TimeLog(hours: hours, entry: e))
-            return "Added \(Int(minutes)) min to \"\(CoachToolFormat.name(e))\"."
+            return "Added \(CoachToolFormat.duration(hours * 60)) to \"\(CoachToolFormat.name(e))\"."
 
         case "set_priority":
             guard let e = resolver.findByDescription(call.string("task_description") ?? "") else { return notFound(call) }

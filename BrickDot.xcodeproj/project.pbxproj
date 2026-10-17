@@ -16,6 +16,7 @@
 		6450599E28D9FF06B5506024 /* ModelLiveness.swift in Sources */ = {isa = PBXBuildFile; fileRef = A43C37DA74A625789C80E780 /* ModelLiveness.swift */; };
 		80EBB0D0B8534DC8B6B2EE0C /* CoachView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E99887AC14A84BD1A61B3ECA /* CoachView.swift */; };
 		94C2D89C0D36DCB58F99FA63 /* EntryViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5D9ADCFCA41E72560F34C9A /* EntryViews.swift */; };
+		D41A7E0B2F6C4A1100A1B2C1 /* DailyPlanView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D41A7E0C2F6C4A1100A1B2C1 /* DailyPlanView.swift */; };
 		AABB11CC22DD33EE44FF5501 /* CoachToolModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = AABB11CC22DD33EE44FF5502 /* CoachToolModels.swift */; };
 		AABB11CC22DD33EE44FF5503 /* CoachToolWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = AABB11CC22DD33EE44FF5504 /* CoachToolWriter.swift */; };
 		EB3A162D0B164E2F84430D72 /* TaskDataSerializer.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEA8EDC224D5497C8F236CA2 /* TaskDataSerializer.swift */; };
@@ -93,6 +94,7 @@
 		85F67452D64B466F96EAC824 /* InvoicePDFRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InvoicePDFRenderer.swift; sourceTree = "<group>"; };
 		A43C37DA74A625789C80E780 /* ModelLiveness.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelLiveness.swift; sourceTree = "<group>"; };
 		A5D9ADCFCA41E72560F34C9A /* EntryViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EntryViews.swift; sourceTree = "<group>"; };
+		D41A7E0C2F6C4A1100A1B2C1 /* DailyPlanView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyPlanView.swift; sourceTree = "<group>"; };
 		AABB11CC22DD33EE44FF5502 /* CoachToolModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoachToolModels.swift; sourceTree = "<group>"; };
 		AABB11CC22DD33EE44FF5504 /* CoachToolWriter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoachToolWriter.swift; sourceTree = "<group>"; };
 		D4ACCA611E51643F69DDAC54 /* UserProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserProfile.swift; sourceTree = "<group>"; };
@@ -234,6 +236,7 @@
 				EE0C627D2E4F601C0008DDE4 /* ClientDetailView.swift */,
 				78253F17C58F942AE90C87A5 /* EntryListView.swift */,
 				A5D9ADCFCA41E72560F34C9A /* EntryViews.swift */,
+				D41A7E0C2F6C4A1100A1B2C1 /* DailyPlanView.swift */,
 				EEB9C9812E4FC907009D95B9 /* ClientListView.swift */,
 				EEC377932E921DC80066C54E /* Colors.swift */,
 				EEA142532E942FCF00ACB8DD /* Date+Bounds.swift */,
@@ -438,6 +441,7 @@
 				EE0C627E2E4F601C0008DDE4 /* ClientDetailView.swift in Sources */,
 				3F10911D3601473036CF262B /* EntryListView.swift in Sources */,
 				94C2D89C0D36DCB58F99FA63 /* EntryViews.swift in Sources */,
+				D41A7E0B2F6C4A1100A1B2C1 /* DailyPlanView.swift in Sources */,
 				EEA142542E942FCF00ACB8DD /* Date+Bounds.swift in Sources */,
 				EEC744BD2E5D10D500E9D21A /* InvoiceDetailView.swift in Sources */,
 				EEC377902E921A860066C54E /* StatPill.swift in Sources */,

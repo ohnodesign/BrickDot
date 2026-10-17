@@ -3,65 +3,77 @@ import SwiftData
 
 /// A built-in, fixed counterpart to a user-created `SavedSearch`: both are
 /// just named filter combinations. The dashboard stats and the sidebar's
-/// TODAY card are these, so tapping "9 Overdue" applies exactly the same
+/// TODAY card are these, so tapping "2/5 Today" applies exactly the same
 /// kind of filter as tapping a saved search — one behavior, one code path.
 enum BuiltInView: String, CaseIterable, Identifiable {
-    case overdue, dueToday, running
+    // Overdue, then Starred and Due Today, were here before the daily plan.
+    // Due dates now roll forward and a star means "today", so all three are
+    // the Today page.
+    case today, running
 
     var id: String { rawValue }
 
     var label: String {
         switch self {
-        case .overdue:  return "Overdue"
-        case .dueToday: return "Due Today"
-        case .running:  return "Running"
+        case .today:   return "Today"
+        case .running: return "Running"
         }
     }
 
     var icon: String {
         switch self {
-        case .overdue:  return "exclamationmark.triangle.fill"
-        case .dueToday: return "sun.max.fill"
-        case .running:  return "timer"
+        case .today:   return "star.fill"
+        case .running: return "timer"
         }
     }
 
     func tint(_ theme: AppTheme) -> Color {
         switch self {
-        case .overdue:  return theme.overdue
-        case .dueToday: return theme.dueToday
-        case .running:  return theme.running
+        case .today:   return theme.overdue
+        case .running: return theme.running
         }
     }
 
-    /// The filter this view applies. Counts shown next to a built-in are
-    /// derived from the same predicate, so the badge always matches the
-    /// number of rows you get after tapping it.
-    var filter: FilterType {
+    /// The category and filter this view applies. The value shown next to a
+    /// built-in is derived from the same rule, so the badge always matches
+    /// the rows you get after tapping it.
+    var category: EntryCategory {
         switch self {
-        case .overdue:  return .overdue
-        case .dueToday: return .dueToday
-        case .running:  return .running
+        case .today:   return .today
+        case .running: return .all
         }
     }
 
-    func count(in entries: [Entry]) -> Int {
-        let cal = Calendar.current
-        let todayStart = cal.startOfDay(for: Date())
-        let todayEnd = cal.date(byAdding: DateComponents(day: 1, second: -1), to: todayStart) ?? todayStart
-        let open = entries.filter { $0.status != .done }
+    var filter: FilterType? {
         switch self {
-        case .overdue:
-            return open.filter { ($0.dueDate.map { $0 < todayStart }) == true }.count
-        case .dueToday:
-            return open.filter { d in
-                guard let due = d.dueDate else { return false }
-                return due >= todayStart && due <= todayEnd
-            }.count
+        case .today:   return nil
+        case .running: return .running
+        }
+    }
+
+    /// "2/5" for Today (done of everything on today's page), a count for Running.
+    func value(in entries: [Entry]) -> String {
+        switch self {
+        case .today:
+            let cal = Calendar.current
+            let page = entries.filter { e in
+                guard e.isImportant else { return false }
+                return e.status != .done || (e.completedAt.map(cal.isDateInToday) ?? false)
+            }
+            let done = page.filter { $0.status == .done }.count
+            return "\(done)/\(page.count)"
         case .running:
-            return open.filter { $0.timerStartedAt != nil }.count
+            return "\(entries.filter { $0.status != .done && $0.timerStartedAt != nil }.count)"
         }
     }
+}
+
+/// Hours logged today, summed from time logs — the "Logged" pill on the iPhone
+/// dashboard and the sidebar TODAY card. Takes logs from a `@Query`, never from
+/// `entry.timeLogsList` (see CLAUDE.md on invalidated children).
+func hoursLoggedToday(_ logs: [TimeLog]) -> String {
+    let hours = logs.filter { Calendar.current.isDateInToday($0.addedAt) }.reduce(0) { $0 + $1.hours }
+    return "\(hours.hoursText)h"
 }
 
 /// One-shot request to point the entries list at a particular view.
@@ -100,4 +112,47 @@ extension EnvironmentValues {
 /// filter the list — "This Week" is a revenue figure, not a filter.
 extension Notification.Name {
     static let showStats = Notification.Name("showStats")
+}
+
+// MARK: - Bill on
+
+/// "Bill on: Service date | Completion", with the month it lands in spelled
+/// out underneath — the month is what actually matters, and it was invisible
+/// when this was a bare toggle. Used by NewEntryView and EditEntryView.
+struct BillOnPicker: View {
+    @Binding var billOnCompletion: Bool
+    let serviceDate: Date
+    let completedAt: Date?
+    let isDone: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Bill on")
+                .font(.subheadline)
+            Picker("Bill on", selection: $billOnCompletion) {
+                Text("Service date").tag(false)
+                Text("Completion").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            Text(summary)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func month(_ d: Date) -> String { d.formatted(.dateTime.month(.wide).year()) }
+    private func day(_ d: Date) -> String { d.formatted(.dateTime.month(.abbreviated).day()) }
+
+    private var summary: String {
+        if !billOnCompletion {
+            return "Bills in \(month(serviceDate)), on the service date (\(day(serviceDate)))."
+        }
+        if isDone {
+            let done = completedAt ?? Date()
+            return "Bills in \(month(done)), the month it was finished (\(day(done)))."
+        }
+        return "Bills in the month it's marked Done."
+    }
 }

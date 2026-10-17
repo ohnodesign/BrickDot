@@ -18,6 +18,8 @@ struct RootView: View {
     /// environment; owning it in the view meant losing the transcript — and any
     /// pending confirmation — every time you navigated away.
     @State private var coachSession = CoachSession()
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.modelContext) private var rootCtx
 
     var body: some View {
         VStack(spacing: 0) {
@@ -30,7 +32,27 @@ struct RootView: View {
                 iPhoneRootView()
             }
         }
+        .onAppear(perform: promptForPlanIfDue)
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { promptForPlanIfDue() }
+        }
         .environment(coachSession)
+    }
+
+    /// The morning plan opens by itself on the first activation of the day.
+    /// Skipped when there is nothing open to plan, and when the store fell
+    /// through to the in-memory fallback — an empty list there means "no
+    /// data", not "no work".
+    private func promptForPlanIfDue() {
+        guard DailyPlan.shouldAutoPrompt, StoreMode.current != .inMemory else { return }
+        let open = Entry.workOnly((try? rootCtx.fetch(FetchDescriptor<Entry>())) ?? [])
+            .filter { $0.status != .done && $0.setupAction == nil }
+        guard !open.isEmpty else { return }
+        // Each layout presents it its own way (sheet / detail pane). Posted on
+        // the next turn so the layouts' observers exist on first launch.
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: .showDailyPlan, object: nil)
+        }
     }
 }
 
@@ -41,6 +63,7 @@ private struct iPhoneRootView: View {
     @State private var selectedTab: RootTab = .profile
     @State private var showingHome = true
     @State private var showQuickCapture = false
+    @State private var showDailyPlan = false
     @State private var morePath = NavigationPath()
     @State private var viewRequest = EntryViewRequest()
 
@@ -156,6 +179,18 @@ private struct iPhoneRootView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .showStats)) { _ in
             go(.stats)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .openCoach)) { _ in
+            go(.coach)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .showDailyPlan)) { _ in
+            showDailyPlan = true
+        }
+        .sheet(isPresented: $showDailyPlan) {
+            NavigationStack {
+                DailyPlanView(onClose: { showDailyPlan = false })
+            }
+            .environment(\.modelContext, ctx)
         }
         .onReceive(NotificationCenter.default.publisher(for: .navigateToSection)) { note in
             guard let raw = note.userInfo?["action"] as? String,
@@ -289,6 +324,7 @@ private enum SidebarDestination: Hashable {
     case allClients
     case client(PersistentIdentifier)
     case coach
+    case plan
     case profile
     case settings
 }
@@ -304,6 +340,7 @@ private struct iPadRootView: View {
     @Query(sort: \SavedSearch.createdAt) private var savedSearches: [SavedSearch]
     @Query private var profiles: [UserProfile]
     private var profile: UserProfile? { profiles.first }
+    @Query private var timeLogs: [TimeLog]
 
     @State private var selection: SidebarDestination? = .home
     @State private var showNewEntry = false
@@ -358,15 +395,33 @@ private struct iPadRootView: View {
                                 .foregroundStyle(theme.overdue)
                         }
 
+                        Button {
+                            NotificationCenter.default.post(name: .showDailyPlan, object: nil)
+                        } label: {
+                            Label("Plan Today", systemImage: "checklist")
+                                .font(macSized(Font.subheadline, .body).weight(.semibold))
+                                .foregroundStyle(theme.accent)
+                        }
+                        .buttonStyle(.plain)
+
                         ForEach(BuiltInView.allCases) { view in
                             SidebarStatRow(
                                 icon: view.icon,
                                 tint: view.tint(theme),
-                                value: "\(view.count(in: allEntries))",
+                                value: view.value(in: allEntries),
                                 label: view.label
                             ) {
                                 showHomeFiltered(by: .builtIn(view))
                             }
+                        }
+
+                        SidebarStatRow(
+                            icon: "clock.fill",
+                            tint: theme.accent,
+                            value: hoursLoggedToday(timeLogs),
+                            label: "Logged Today"
+                        ) {
+                            selection = .stats
                         }
 
                         Divider()
@@ -494,6 +549,14 @@ private struct iPadRootView: View {
         .onChange(of: selection) { _, _ in
             detailPath = NavigationPath()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .openCoach)) { _ in
+            detailPath = NavigationPath()
+            selection = .coach
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .showDailyPlan)) { _ in
+            detailPath = NavigationPath()
+            selection = .plan
+        }
         .onReceive(NotificationCenter.default.publisher(for: .navigateToSection)) { note in
             guard let raw = note.userInfo?["action"] as? String,
                   let action = SetupAction(rawValue: raw) else { return }
@@ -550,6 +613,10 @@ private struct iPadRootView: View {
             }
         case .coach:
             CoachView()
+        case .plan:
+            NavigationStack {
+                DailyPlanView(onClose: { selection = .home })
+            }
         case .profile:
             ProfileView()
         case .settings:
@@ -584,7 +651,7 @@ private struct iPadRootView: View {
 
     // MARK: - Sidebar Data
     //
-    // The Today card's counts come from BuiltInView.count(in:), so a badge
+    // The Today card's counts come from BuiltInView.value(in:), so a badge
     // and the list you get after tapping it can't drift apart. Only the
     // revenue figure — which isn't a filter — is computed here.
 

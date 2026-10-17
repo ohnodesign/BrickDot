@@ -72,6 +72,7 @@ struct BrickDotApp: App {
                     // existed. Guarded by UserDefaults; a no-op after the first
                     // launch that runs it.
                     BillingRecordMigration.runIfNeeded(ctx: container.mainContext)
+                    ServiceListSync.start()
                     #if targetEnvironment(macCatalyst)
                     if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
                         scene.sizeRestrictions?.minimumSize = CGSize(width: 900, height: 600)
@@ -98,6 +99,9 @@ struct BrickDotApp: App {
                     ?? true
                 if neglected { AutoBackup.performIfDue(ctx: container.mainContext) }
 
+                // Franklin Planner roll-forward: open items due before today move
+                // onto today. dueDate only — serviceDate decides the invoice month.
+                DailyPlan.rollForward(ctx: container.mainContext)
                 refreshNotifications()
                 #if targetEnvironment(macCatalyst)
                 // Deliberately not stopped when the window loses focus — the

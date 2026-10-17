@@ -15,7 +15,7 @@ struct CoachView: View {
 
     private let quickPrompts = [
         "What should I work on?",
-        "What's overdue?",
+        "Help me plan today",
         "Summarize my day",
         "Any tasks stalling?"
     ]

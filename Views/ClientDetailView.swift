@@ -31,6 +31,13 @@ struct ClientDetailView: View {
     /// wedges the app — see the note on `Entry.workOnly(_:)`.
     private var allEntries: [Entry] { Entry.workOnly(allEntriesStored) }
     @Query(sort: \Invoice.createdAt,  order: .reverse) private var allInvoices: [Invoice]
+    @Query(sort: \EntryTemplate.name) private var allTemplates: [EntryTemplate]
+
+    /// From a query, not the client's relationship array: a template deleted on
+    /// another device stays in that array as a row whose getters trap.
+    private var clientTemplates: [EntryTemplate] {
+        allTemplates.filter { $0.client?.persistentModelID == client.persistentModelID }
+    }
 
     // Filtered for this client
     private var clientEntries: [Entry] { allEntries.filter { $0.client == client } }
@@ -201,10 +208,10 @@ struct ClientDetailView: View {
             // Templates
             Section {
                 DisclosureGroup(isExpanded: $showTemplates) {
-                    if client.templatesList.isEmpty {
+                    if clientTemplates.isEmpty {
                         Text("No templates yet").foregroundStyle(.secondary)
                     } else {
-                        ForEach(client.templatesList.sorted { $0.name < $1.name }, id: \.persistentModelID) { template in
+                        ForEach(clientTemplates, id: \.persistentModelID) { template in
                             HStack {
                                 Button {
                                     templateToEdit = template
@@ -253,7 +260,7 @@ struct ClientDetailView: View {
                     HStack(spacing: 8) {
                         Image(systemName: "doc.text")
                             .foregroundStyle(.accent)
-                        Text("Templates (\(client.templatesList.count))")
+                        Text("Templates (\(clientTemplates.count))")
                     }
                 }
             }
@@ -301,7 +308,7 @@ struct ClientDetailView: View {
                     }
                 }
             } footer: {
-                Text("Permanently deletes this client and all \(clientEntries.count) entries, \(clientInvoices.count) invoices, and \(client.templatesList.count) templates.")
+                Text("Permanently deletes this client and all \(clientEntries.count) entries, \(clientInvoices.count) invoices, and \(clientTemplates.count) templates.")
             }
 
             // Recent entries - status icon (star/dot) + keep green invoiced dot
@@ -333,9 +340,9 @@ struct ClientDetailView: View {
                     } label: {
                         Label("Blank Entry", systemImage: "doc")
                     }
-                    if !client.templatesList.isEmpty {
+                    if !clientTemplates.isEmpty {
                         Divider()
-                        ForEach(client.templatesList.sorted { $0.name < $1.name }, id: \.persistentModelID) { template in
+                        ForEach(clientTemplates, id: \.persistentModelID) { template in
                             Button {
                                 selectedTemplate = template
                                 showNewEntry = true
@@ -394,7 +401,7 @@ struct ClientDetailView: View {
         }
         .fullScreenCover(isPresented: $showNewTemplate) {
             NavigationStack {
-                NewTemplateView(client: client) {
+                EntryTemplateEditorView(client: client, template: nil) {
                     showNewTemplate = false
                 }
             }
@@ -402,12 +409,9 @@ struct ClientDetailView: View {
         .fullScreenCover(item: $templateToEdit) { template in
             if template.isAlive {
                 NavigationStack {
-                    EntryTemplateEditorView(template: template)
-                        .toolbar {
-                            ToolbarItem(placement: .topBarLeading) {
-                                Button("Close") { templateToEdit = nil }
-                            }
-                        }
+                    EntryTemplateEditorView(client: client, template: template) {
+                        templateToEdit = nil
+                    }
                 }
             } else {
                 // Deleted while open (client cascade, or another device).
@@ -560,7 +564,7 @@ private struct RecentEntryRowWithInvoiceDot: View {
                      format: .currency(code: Locale.current.currency?.identifier ?? "USD"))
                     .font(.subheadline)
                 if entry.hours > 0 {
-                    Text("\(entry.hours, specifier: "%.1f")h")
+                    Text("\(entry.hours.hoursText)h")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
@@ -773,185 +777,6 @@ private struct ClientStatsCard: View {
             SharedStatPill(title: "Year to Date", entries: yearToDate, icon: "calendar.badge.plus")
         }
         .padding(.vertical, 4)
-    }
-}
-
-// MARK: - New Template View
-
-private struct NewTemplateView: View {
-    @Environment(\.modelContext) private var ctx
-    @Environment(\.dismiss) private var dismiss
-    let client: Client
-    var onSaved: () -> Void
-
-    @State private var name: String = ""
-    @State private var service: String = (Constants.services.first ?? "")
-    @State private var detail: String = ""
-    @State private var notes: String = ""
-    @State private var defaultHours: Double = 0
-
-    @State private var newSubtaskTitle: String = ""
-    @State private var pendingSubtasks: [PendingTemplateSubtask] = []
-
-    private struct PendingTemplateSubtask: Identifiable, Hashable {
-        let id = UUID()
-        var title: String
-        var isCompleted: Bool = false
-        var order: Int = 0
-    }
-
-    var body: some View {
-        Form {
-            Section("Template Info") {
-                TextField("Template Name", text: $name)
-                Picker("Service", selection: $service) {
-                    ForEach(Constants.services, id: \.self) { svc in
-                        Text(svc).tag(svc)
-                    }
-                }
-            }
-
-            Section("Default Values") {
-                TextField("Detail / Description", text: $detail)
-                HStack {
-                    Text("Default Hours")
-                    Spacer()
-                    TextField("0.00", value: $defaultHours, format: .number.precision(.fractionLength(2)))
-                        .keyboardType(.decimalPad)
-                        .multilineTextAlignment(.trailing)
-                        .frame(maxWidth: 100)
-                }
-            }
-
-            Section("Notes") {
-                ZStack(alignment: .topLeading) {
-                    if notes.isEmpty {
-                        Text("Default notes for entries created from this template…")
-                            .foregroundStyle(.secondary)
-                            .padding(.top, 8)
-                            .padding(.leading, 5)
-                    }
-                    TextEditor(text: $notes)
-                        .frame(minHeight: 80)
-                }
-            }
-
-            // Subtasks editor - no nested List, just ForEach
-            Section {
-                if pendingSubtasks.isEmpty {
-                    Text("No subtasks yet").foregroundStyle(.secondary)
-                } else {
-                    ForEach($pendingSubtasks) { $st in
-                        HStack {
-                            Button(action: { st.isCompleted.toggle() }) {
-                                Image(systemName: st.isCompleted ? "checkmark.circle.fill" : "circle")
-                                    .foregroundStyle(st.isCompleted ? .green : .secondary)
-                            }
-                            .buttonStyle(.plain)
-
-                            TextField("Subtask title", text: $st.title)
-
-                            Spacer()
-
-                            Image(systemName: "line.3.horizontal")
-                                .foregroundStyle(.tertiary)
-                        }
-                        .padding(.vertical, 4)
-                    }
-                    .onDelete { offsets in
-                        withAnimation {
-                            pendingSubtasks.remove(atOffsets: offsets)
-                            normalizeOrders()
-                        }
-                    }
-                    .onMove { source, dest in
-                        withAnimation {
-                            pendingSubtasks.move(fromOffsets: source, toOffset: dest)
-                            normalizeOrders()
-                        }
-                    }
-                }
-
-                HStack {
-                    TextField("New subtask", text: $newSubtaskTitle)
-                        .onSubmit(addPendingSubtask)
-                    Button(action: addPendingSubtask) {
-                        Label("Add", systemImage: "plus")
-                    }
-                    .disabled(newSubtaskTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-                .padding(.vertical, 4)
-            } header: {
-                HStack {
-                    Text("Subtasks")
-                    Spacer()
-                    if !pendingSubtasks.isEmpty {
-                        Text("\(pendingSubtasks.count)").foregroundStyle(.secondary)
-                    }
-                }
-            }
-
-            Section {
-                Button {
-                    saveTemplate()
-                } label: {
-                    Label("Save Template", systemImage: "tray.and.arrow.down.fill")
-                }
-                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-        }
-        .navigationTitle("New Template")
-        .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Button("Cancel") { dismiss() }
-            }
-            ToolbarItem(placement: .navigationBarTrailing) {
-                EditButton()
-            }
-        }
-    }
-
-    private func addPendingSubtask() {
-        let title = newSubtaskTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return }
-        withAnimation {
-            let order = (pendingSubtasks.map { $0.order }.max() ?? -1) + 1
-            pendingSubtasks.append(PendingTemplateSubtask(title: title, isCompleted: false, order: order))
-            newSubtaskTitle = ""
-        }
-    }
-
-    private func normalizeOrders() {
-        for idx in pendingSubtasks.indices {
-            if pendingSubtasks[idx].order != idx { pendingSubtasks[idx].order = idx }
-        }
-    }
-
-    private func saveTemplate() {
-        let template = EntryTemplate(
-            name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-            service: service,
-            detail: detail.trimmingCharacters(in: .whitespacesAndNewlines),
-            notes: notes.trimmingCharacters(in: .whitespacesAndNewlines),
-            defaultHours: defaultHours,
-            client: client
-        )
-        ctx.insert(template)
-
-        // Attach any pending subtasks to the template
-        if !pendingSubtasks.isEmpty {
-            let sorted = pendingSubtasks.sorted { $0.order < $1.order }
-            for st in sorted where !st.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                let sub = TemplateSubtask(title: st.title.trimmingCharacters(in: .whitespacesAndNewlines),
-                                          isCompleted: st.isCompleted,
-                                          order: st.order,
-                                          template: template)
-                template.subtasksList.append(sub)
-            }
-        }
-
-        try? ctx.save()
-        onSaved()
     }
 }
 

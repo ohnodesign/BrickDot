@@ -10,6 +10,7 @@ struct HomeView: View {
     /// wedges the app — see the note on `Entry.workOnly(_:)`.
     private var allEntries: [Entry] { Entry.workOnly(allEntriesStored) }
     @Query private var allClients: [Client]
+    @Query private var timeLogs: [TimeLog]
 
     @State private var showNewEntry = false
     @State private var searchText = ""
@@ -76,7 +77,7 @@ struct HomeView: View {
                 // MARK: - Dashboard (iPhone only — iPad shows this in the sidebar)
                 if sizeClass == .compact {
                     Section {
-                        DashboardRow(entries: allEntries, weekAmount: thisWeekAmount)
+                        DashboardRow(entries: allEntries, weekAmount: thisWeekAmount, loggedToday: hoursLoggedToday(timeLogs))
                     }
                     .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
                 }
@@ -147,6 +148,14 @@ struct HomeView: View {
                     ToolbarItem(placement: .topBarTrailing) {
                         HStack(spacing: 16) {
                             Button {
+                                NotificationCenter.default.post(name: .showDailyPlan, object: nil)
+                            } label: {
+                                Image(systemName: "checklist")
+                                    .imageScale(.large)
+                                    .foregroundStyle(Color(.darkGray))
+                                    .accessibilityLabel("Plan Today")
+                            }
+                            Button {
                                 withAnimation {
                                     showSearch.toggle()
                                     if !showSearch { searchText = "" }
@@ -210,6 +219,7 @@ struct HomeView: View {
 private struct DashboardRow: View {
     let entries: [Entry]
     let weekAmount: Double
+    let loggedToday: String
     @Environment(\.appTheme) private var theme
     @Environment(\.entryViewRequest) private var viewRequest
 
@@ -220,11 +230,20 @@ private struct DashboardRow: View {
                 DashboardPill(
                     icon: view.icon,
                     tint: view.tint(theme),
-                    value: "\(view.count(in: entries))",
+                    value: view.value(in: entries),
                     label: view.label
                 ) {
                     viewRequest.request(.builtIn(view))
                 }
+            }
+            Divider().frame(height: 36)
+            DashboardPill(
+                icon: "clock.fill",
+                tint: theme.accent,
+                value: loggedToday,
+                label: "Logged"
+            ) {
+                NotificationCenter.default.post(name: .showStats, object: nil)
             }
             Divider().frame(height: 36)
             DashboardPill(

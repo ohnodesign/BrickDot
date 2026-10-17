@@ -36,10 +36,17 @@ final class EntryTemplate {
         set { subtasks = newValue }
     }
 
-    /// Subtasks in their persisted display order. The underlying SwiftData
-    /// relationship is unordered, so always read through this when order matters.
-    var orderedSubtasks: [TemplateSubtask] {
-        subtasksList.sorted { $0.order < $1.order }
+    /// Subtasks in display order, fetched rather than read off `subtasksList`.
+    /// A delete synced from another device leaves an invalidated row in the
+    /// relationship array whose getters trap (see CLAUDE.md, SwiftData Usage);
+    /// a fetch only returns rows that exist. The relationship is unordered, so
+    /// `order` decides the sequence.
+    func fetchOrderedSubtasks(in ctx: ModelContext) -> [TemplateSubtask] {
+        let id = persistentModelID
+        let all = (try? ctx.fetch(FetchDescriptor<TemplateSubtask>())) ?? []
+        return all
+            .filter { $0.template?.persistentModelID == id }
+            .sorted { $0.order < $1.order }
     }
 
     init(
