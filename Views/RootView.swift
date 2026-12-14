@@ -20,17 +20,24 @@ struct RootView: View {
     @State private var coachSession = CoachSession()
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Nothing when the real store opened; a banner when it didn't.
-            StoreStatusBanner()
+        if StoreMode.current == .inMemory {
+            // Only a throwaway store opened. Show why, and offer no way to
+            // enter work that would vanish on quit.
+            StoreUnavailableView()
+        } else {
+            VStack(spacing: 0) {
+                // Nothing when the real store opened; a banner when it didn't,
+                // or when its entries suddenly fell away.
+                StoreStatusBanner()
 
-            if sizeClass == .regular {
-                iPadRootView()
-            } else {
-                iPhoneRootView()
+                if sizeClass == .regular {
+                    iPadRootView()
+                } else {
+                    iPhoneRootView()
+                }
             }
+            .environment(coachSession)
         }
-        .environment(coachSession)
     }
 }
 

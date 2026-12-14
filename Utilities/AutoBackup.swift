@@ -38,12 +38,68 @@ enum AutoBackup {
     ///
     /// CloudKit is sync, not backup — a bad merge or a delete propagates to every
     /// device in seconds. These JSON snapshots are the only thing that doesn't.
+    @MainActor
     static func performIfDue(ctx: ModelContext) {
         guard Schedule.isDue else { return }
         perform(ctx: ctx, announce: false)
     }
 
+    /// Why a backup must not be written right now, or nil if it's fine.
+    ///
+    /// A backup taken from a blank store is worse than none: the folder keeps
+    /// only the newest 14, so a run of empty ones pushes every good copy out —
+    /// exactly when they are needed. These are checked before anything is
+    /// written or pruned.
+    @MainActor
+    static func refusalReason(ctx: ModelContext) -> String? {
+        switch StoreMode.current {
+        case .inMemory:
+            return "BrickDot is running on a temporary database, so there's nothing real to back up."
+        case .debugIsolated:
+            return "This Debug build is on a test copy of your data; it doesn't write into your real backups."
+        case .cloudKit, .localOnly:
+            break
+        }
+        guard let count = try? ctx.fetchCount(FetchDescriptor<Entry>()) else {
+            return "BrickDot couldn't read its entries, so no backup was taken."
+        }
+        if count == 0 {
+            return "There are no entries to back up. Existing backups were left alone."
+        }
+        if StoreWatch.shared.dropWarning != nil {
+            return "Entries just disappeared from BrickDot, so no backup was taken over your good ones."
+        }
+        if let last = lastBackupEntryCount, last >= 5, count <= last / 2 {
+            return "BrickDot has \(count) entries but the last backup had \(last). Skipped so it doesn't replace a good backup."
+        }
+        return nil
+    }
+
+    /// Forget the size of the last backup, after a deliberate large delete,
+    /// so the shrink guard doesn't hold back every backup from then on.
+    static func acceptSmallerStore() {
+        UserDefaults.standard.removeObject(forKey: lastBackupEntryCountKey)
+    }
+
+    private static let lastBackupEntryCountKey = "backup.lastEntryCount"
+    private static var lastBackupEntryCount: Int? {
+        UserDefaults.standard.object(forKey: lastBackupEntryCountKey) as? Int
+    }
+
+    @MainActor
     static func perform(ctx: ModelContext, announce: Bool = true) {
+        if let reason = refusalReason(ctx: ctx) {
+            StoreEventLog.record("backupSkipped", reason)
+            if announce {
+                NotificationCenter.default.post(name: .autoBackupDidFinish, object: nil, userInfo: [
+                    "success": false,
+                    "message": reason
+                ])
+            }
+            return
+        }
+        let entryCount = (try? ctx.fetchCount(FetchDescriptor<Entry>())) ?? 0
+
         // Capture the data on the current thread (ModelContext is not Sendable)
         let data: Data
         do {
@@ -60,12 +116,12 @@ enum AutoBackup {
 
         // Dispatch file I/O (including potentially blocking iCloud operations) to a background queue
         DispatchQueue.global(qos: .utility).async {
-            performBackupIO(data: data, announce: announce)
+            performBackupIO(data: data, entryCount: entryCount, announce: announce)
         }
     }
 
     /// Internal method that performs potentially blocking file I/O on a background thread.
-    private static func performBackupIO(data: Data, announce: Bool) {
+    private static func performBackupIO(data: Data, entryCount: Int, announce: Bool) {
         do {
             let name = Backup.defaultBackupName() + ".json"
             let url = Backup.documentsDirectory().appendingPathComponent(name)
@@ -113,6 +169,7 @@ enum AutoBackup {
             // Post notification on main thread
             DispatchQueue.main.async {
                 UserDefaults.standard.set(Date(), forKey: Schedule.lastRunKey)
+                UserDefaults.standard.set(entryCount, forKey: lastBackupEntryCountKey)
                 guard announce else { return }
                 NotificationCenter.default.post(name: .autoBackupDidFinish, object: nil, userInfo: [
                     "success": true,

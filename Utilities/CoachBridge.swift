@@ -210,6 +210,16 @@ final class CoachBridgeServer: ObservableObject {
         }
         let ctx = container.mainContext
 
+        // An empty snapshot from the throwaway store reads as "no work", and a
+        // write to it is lost on quit. Only /health answers; everything else
+        // says what is actually wrong.
+        if StoreMode.current == .inMemory, request.path != "/health" {
+            return (503, Self.json([
+                "error": "BrickDot couldn't open its database and is on a temporary empty one. Nothing read or written here is real. Quit and reopen BrickDot, then check /health.",
+                "storeOpenErrors": StoreMode.openErrors
+            ]))
+        }
+
         switch (request.method, request.path) {
 
         case ("GET", "/health"):
@@ -228,8 +238,18 @@ final class CoachBridgeServer: ObservableObject {
                 "pid": ProcessInfo.processInfo.processIdentifier,
                 "launchedAt": iso.string(from: Self.launchedAt),
                 "readOnly": CoachBridge.isReadOnly,
-                "fallbackToLocal": UserDefaults.standard.bool(forKey: "cloudkit.fallbackToLocal")
+                "fallbackToLocal": UserDefaults.standard.bool(forKey: "cloudkit.fallbackToLocal"),
+                // Which store this process opened, why the others failed, and
+                // the recent store history (CloudKit setups/failures, account
+                // changes, sudden drops in the entry count, skipped backups).
+                "storeMode": StoreMode.current.rawValue,
+                "storeOpenErrors": StoreMode.openErrors,
+                "storeEventLog": StoreEventLog.fileURL.path,
+                "recentStoreEvents": StoreEventLog.recent(limit: 20)
             ]
+            if let warning = StoreWatch.shared.dropWarning {
+                health["entryDropWarning"] = warning
+            }
             if let executable = Bundle.main.executableURL,
                let attributes = try? FileManager.default.attributesOfItem(atPath: executable.path),
                let built = attributes[.modificationDate] as? Date {

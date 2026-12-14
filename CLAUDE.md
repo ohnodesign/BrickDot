@@ -263,6 +263,39 @@ fact would have ended in one line. Two worth knowing:
   code, and port reuse lets a stale instance keep answering. Check `built`
   before concluding a change didn't work.
 
+## Store safety (added 2026-12-14)
+
+Entries have vanished more than once with nothing left to say why. Four guards:
+
+- **Why a store failed is recorded.** The open chain in `BrickDotApp.swift` uses
+  `do/catch`, not `try?`. Each failure goes into `StoreMode.openErrors` and the
+  event log.
+- **The event log.** `StoreEventLog` (in `Utilities/StoreMode.swift`) appends
+  JSON lines to `Application Support/StoreEvents.log`: which store opened,
+  open failures, CloudKit setup events and failures, iCloud account changes,
+  sudden entry-count drops, and skipped backups. `StoreWatch` feeds it and
+  shows an "Entries disappeared" banner when the count falls to half or less
+  (from 5+). `/health` now reports `storeMode`, `storeOpenErrors` and
+  `recentStoreEvents`. **Read the log before theorising about a wipe.**
+- **No editing on the in-memory fallback.** `RootView` shows
+  `StoreUnavailableView` instead of the app, and the bridge answers only
+  `/health` (everything else is a 503). Notifications and
+  `BillingRecordMigration` skip non-real stores.
+- **Backups never overwrite good ones with bad ones.**
+  `AutoBackup.refusalReason` skips a backup on the in-memory or Debug store,
+  with zero entries, while a drop warning is up, or when the count is half or
+  less of the last backup's. Otherwise 14 empty daily backups would prune every
+  good one. "I deleted them" on the banner (and Settings › Reset) accepts a
+  smaller store deliberately.
+- **Debug builds don't touch real data.** Debug entitlements sync against
+  CloudKit's *development* environment while the installed app uses
+  *production*, and both used to open the same local file. A Debug build now
+  opens `Application Support/BrickDot-Debug.store` with iCloud off, seeded once
+  from the latest auto-backup, and writes no backups. To run a Debug build
+  against the real store on purpose, set `debug.useRealStore` to true in
+  UserDefaults (`defaults write ohnodesign.BrickDot debug.useRealStore -bool YES`
+  for a non-sandboxed run; in the Catalyst sandbox use the app's container).
+
 ## Billing records vs work entries
 
 QuickBooks invoice CSVs import as `Entry` rows so an invoice can be opened and
