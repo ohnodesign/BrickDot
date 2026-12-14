@@ -47,13 +47,13 @@ struct StatsPageView: View {
                     }
                     HStack {
                         Button {
-                            selectedDueList = StatsPageSelectedStat(title: "Overdue", entries: overdue)
+                            selectedDueList = StatsPageSelectedStat(title: "Starred", entries: starredOpen)
                         } label: {
                             HStack {
-                                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(theme.overdue)
-                                Text("Overdue")
+                                Image(systemName: "star.fill").foregroundStyle(theme.overdue)
+                                Text("Starred")
                                 Spacer()
-                                Text("\(overdue.count)")
+                                Text("\(starredOpen.count)")
                             }
                         }
                     }
@@ -225,11 +225,10 @@ struct StatsPageView: View {
         }.sorted(by: importantFirst)
     }
 
-    private var overdue: [Entry] {
-        return allEntries.filter { e in
-            guard e.status != .done, let due = e.dueDate else { return false }
-            return due < todayStart
-        }.sorted(by: importantFirst)
+    /// Today's plan. Was "Overdue" until due dates started rolling forward
+    /// daily (`DailyPlan`), which leaves nothing ever overdue.
+    private var starredOpen: [Entry] {
+        allEntries.filter { $0.status != .done && $0.isImportant }
     }
 }
 

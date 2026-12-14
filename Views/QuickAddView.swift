@@ -191,7 +191,12 @@ struct QuickAddView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { speech.stopRecording(); dismiss() }
+                    // An icon, not "Cancel": on iPad and Mac the sheet gives this
+                    // item a round button that cut the word down to "C…".
+                    Button { speech.stopRecording(); dismiss() } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .accessibilityLabel("Cancel")
                 }
             }
             .onAppear {
@@ -280,7 +285,8 @@ struct QuickAddView: View {
         }
 
         let (desc, hours, isDone) = extractTimeAndStatus(from: rawDesc)
-        parsedPreview = ParsedInput(client: matchedClient, service: matchedService, description: desc, hours: hours, isDone: isDone)
+        // Rounded here so the preview chip shows what will actually be logged ("20m" → 15m).
+        parsedPreview = ParsedInput(client: matchedClient, service: matchedService, description: desc, hours: BillableHours.rounded(hours), isDone: isDone)
     }
 
     private static let wordNumbers: [String: Double] = [
@@ -420,8 +426,9 @@ struct QuickAddView: View {
             client: client,
             status: effectiveStatus,
             createdAt: Date(),
-            completedAt: isDone ? Date() : nil,
-            isImportant: !isDone
+            // No star: a star means "on today's page" (Daily plan), and an
+            // unreviewed capture shouldn't land there by default.
+            completedAt: isDone ? Date() : nil
         )
         entry.isQuickAdd = true
         ctx.insert(entry)
@@ -475,7 +482,12 @@ private struct ManualPickerSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Back") { dismiss() }
+                    // An icon for the same reason as Quick Capture's close button:
+                    // a text item here can be squeezed into a round button and cut off.
+                    Button { dismiss() } label: {
+                        Image(systemName: "chevron.left")
+                    }
+                    .accessibilityLabel("Back")
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { dismiss(); onSave() }

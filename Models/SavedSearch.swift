@@ -37,7 +37,18 @@ final class SavedSearch {
     }
 
     var category: EntryCategory { EntryCategory(rawValue: categoryRaw) ?? .all }
-    var filters: Set<FilterType> { Set(filterRaws.compactMap(FilterType.init(rawValue:))) }
+    /// `overdue` is dropped and `dueToday` becomes `starred`: due dates roll
+    /// forward daily, so overdue never matches and "due today" just means "has
+    /// a date". Starred and due-today were merged into today's plan.
+    var filters: Set<FilterType> {
+        Set(filterRaws.compactMap(FilterType.init(rawValue:)).compactMap { f -> FilterType? in
+            switch f {
+            case .overdue:  return nil
+            case .dueToday: return .starred
+            default:        return f
+            }
+        })
+    }
     var dateQuickPick: DateQuickPick? { dateQuickPickRaw.flatMap(DateQuickPick.init(rawValue:)) }
     var sort: SortOption { SortOption(rawValue: sortRaw) ?? .recent }
     var customDateRange: ClosedRange<Date>? {
@@ -73,11 +84,21 @@ final class SavedSearch {
             }
         }
         func relevantDate(_ entry: Entry) -> Date {
-            category == .done ? (entry.completedAt ?? entry.serviceDate) : entry.serviceDate
+            if category == .done || (category == .today && entry.status == .done) {
+                return entry.completedAt ?? entry.serviceDate
+            }
+            return entry.serviceDate
+        }
+        // Mirrors EntryListView.isOnToday.
+        func isOnToday(_ entry: Entry) -> Bool {
+            guard entry.isImportant else { return false }
+            if entry.status != .done { return true }
+            return entry.completedAt.map(cal.isDateInToday) ?? false
         }
 
         let categoryEntries: [Entry]
         switch category {
+        case .today:         categoryEntries = allEntries.filter(isOnToday)
         case .all:           categoryEntries = allEntries.filter { $0.status != .done }
         case .quickCaptures: categoryEntries = allEntries.filter { $0.isQuickAdd }
         case .done:          categoryEntries = allEntries.filter { $0.status == .done }

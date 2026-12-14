@@ -168,7 +168,8 @@ struct CSVImporter {
                 client: client,
                 status: .done,
                 completedAt: serviceDate,
-                invoice: invoice
+                invoice: invoice,
+                billOnCompletion: false   // already billed; the invoice fixed its date
             )
             // Walled off from every regular list — a billing record, not a task.
             entry.isBillingRecord = true

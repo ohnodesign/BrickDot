@@ -16,7 +16,7 @@ enum InvoicePDFRenderer {
         profile: UserProfile?,
         terms: String = "Due on receipt"
     ) -> URL {
-        let entries = invoice.entriesList.sorted { $0.serviceDate < $1.serviceDate }
+        let entries = invoice.entriesList.sorted { $0.billingDate < $1.billingDate }
         let clientName = invoice.safeClientName
         let client = invoice.client
 
@@ -175,7 +175,7 @@ enum InvoicePDFRenderer {
                 let rY = y + 5
 
                 // Service date
-                let billingDate = e.billOnCompletion ? (e.completedAt ?? e.serviceDate) : e.serviceDate
+                let billingDate = e.billingDate
                 drawText(formatShortDate(billingDate), at: CGPoint(x: colDate + 6, y: rY), font: rowFont, color: .black)
 
                 drawText(e.service, at: CGPoint(x: colService, y: rY), font: rowFont, color: .black)

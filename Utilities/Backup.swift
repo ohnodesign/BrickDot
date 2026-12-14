@@ -43,6 +43,9 @@ struct EntryDTO: Codable {
     /// Optional so older backup files still decode. A restore that dropped this
     /// would dump every imported QuickBooks line item back into the task lists.
     var isBillingRecord: Bool?
+    /// The day the entry's due date last auto-starred it (`DailyPlan`).
+    /// Optional so older backups decode; see `restoredAutoStarredOn`.
+    var autoStarredOn: Date?
 }
 
 enum BackupError: Error, LocalizedError {
@@ -106,7 +109,8 @@ enum Backup {
                 subtasks: subtaskDTOs,
                 dueDate: entry.dueDate,
                 billOnCompletion: entry.billOnCompletion ? true : nil,
-                isBillingRecord: entry.isBillingRecord ? true : nil
+                isBillingRecord: entry.isBillingRecord ? true : nil,
+                autoStarredOn: entry.autoStarredOn
             )
         }
 
@@ -126,6 +130,18 @@ enum Backup {
 
     /// Manual export: writes a JSON into **Documents** and returns its URL.
     @discardableResult
+    /// A restore must never star anything by itself. A backup made before
+    /// `autoStarredOn` existed carries no record of which due dates were
+    /// already handled, so treat any due date that has already arrived as
+    /// handled today — otherwise the next roll-forward would star every one.
+    /// Future due dates stay unhandled and star normally when they arrive.
+    static func restoredAutoStarredOn(_ e: EntryDTO) -> Date? {
+        if let saved = e.autoStarredOn { return saved }
+        let todayStart = Calendar.current.startOfDay(for: Date())
+        guard let due = e.dueDate, Calendar.current.startOfDay(for: due) <= todayStart else { return nil }
+        return todayStart
+    }
+
     static func exportJSON(ctx: ModelContext, fileName: String? = nil) throws -> URL {
         let data = try makeJSONData(ctx: ctx)
         let name = (fileName?.nonEmpty ?? defaultBackupName()) + ".json"
@@ -218,6 +234,7 @@ enum Backup {
                 billOnCompletion: e.billOnCompletion ?? false
             )
             model.isBillingRecord = e.isBillingRecord ?? false
+            model.autoStarredOn = restoredAutoStarredOn(e)
             ctx.insert(model)
             for st in e.subtasks ?? [] {
                 let subtask = Subtask(title: st.title, parent: model, hours: st.hours, isDone: st.isDone)
@@ -292,6 +309,7 @@ enum Backup {
                 billOnCompletion: e.billOnCompletion ?? false
             )
             model.isBillingRecord = e.isBillingRecord ?? false
+            model.autoStarredOn = restoredAutoStarredOn(e)
             ctx.insert(model)
             for st in e.subtasks ?? [] {
                 let subtask = Subtask(title: st.title, parent: model, hours: st.hours, isDone: st.isDone)

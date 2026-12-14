@@ -144,6 +144,7 @@ struct BrickDotApp: App {
                     if StoreMode.current != .inMemory {
                         StoreWatch.shared.start(container: container)
                     }
+                    ServiceListSync.start()
                     #if targetEnvironment(macCatalyst)
                     if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
                         scene.sizeRestrictions?.minimumSize = CGSize(width: 900, height: 600)
@@ -170,6 +171,9 @@ struct BrickDotApp: App {
                     ?? true
                 if neglected { AutoBackup.performIfDue(ctx: container.mainContext) }
 
+                // Franklin Planner roll-forward: open items due before today move
+                // onto today. dueDate only — serviceDate decides the invoice month.
+                DailyPlan.rollForward(ctx: container.mainContext)
                 refreshNotifications()
                 StoreWatch.shared.scheduleCheck(reason: "became active")
                 #if targetEnvironment(macCatalyst)

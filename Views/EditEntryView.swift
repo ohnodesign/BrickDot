@@ -35,7 +35,6 @@ struct EditEntryView: View {
     @State private var commChannel: String = "email"
     @State private var commDirection: String = "needsReply"
     @State private var commContact: String = ""
-    @AppStorage("time.roundingIncrement") private var roundingRaw = "min15"
 
     // Focus newly-added subtask title
     @FocusState private var focusedSubtaskID: PersistentIdentifier?
@@ -278,7 +277,7 @@ struct EditEntryView: View {
                         Text(entry.hours * entry.rate + entry.expenseTotal, format: .currency(code: currencyCode))
                             .font(.title3.weight(.heavy))
                             .foregroundStyle(theme.primaryText)
-                        Text("\(entry.hours, specifier: "%.1f")h · \(entry.rate, format: .currency(code: currencyCode))/hr")
+                        Text("\(entry.hours.hoursText)h · \(entry.rate, format: .currency(code: currencyCode))/hr")
                             .font(.caption2)
                             .foregroundStyle(theme.mutedText)
                     }
@@ -457,7 +456,7 @@ struct EditEntryView: View {
 
     private var timeLoggedSummary: String {
         let count = entryTimeLogs.count
-        return "\(String(format: "%.1f", entry.hours))h across \(count) \(count == 1 ? "entry" : "entries")"
+        return "\(entry.hours.hoursText)h across \(count) \(count == 1 ? "entry" : "entries")"
     }
 
     private var timeAndBillingSection: some View {
@@ -501,12 +500,10 @@ struct EditEntryView: View {
                 Label("Add Time…", systemImage: "plus.circle")
             }
 
-            Toggle("Bill on Completion", isOn: $entry.billOnCompletion)
-            if entry.billOnCompletion {
-                Text("Invoice date will use the completion date instead of the service date.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            BillOnPicker(billOnCompletion: $entry.billOnCompletion,
+                         serviceDate: entry.serviceDate,
+                         completedAt: entry.completedAt,
+                         isDone: entry.status == .done)
         }
     }
 
@@ -516,6 +513,7 @@ struct EditEntryView: View {
             Stepper(value: Binding(
                 get: { log.hours },
                 set: { newVal in
+                    let newVal = BillableHours.rounded(newVal)
                     let delta = newVal - log.hours
                     log.hours = newVal
                     entry.hours += delta
@@ -523,7 +521,7 @@ struct EditEntryView: View {
                     try? ctx.save()
                 }
             ), in: 0.0...24, step: 0.25) {
-                Text("\(log.hours, specifier: "%.2f")h")
+                Text("\(log.hours.hoursText)h")
                     .fontWeight(.semibold)
             }
 
@@ -534,14 +532,14 @@ struct EditEntryView: View {
                     get: { log.hours },
                     set: { newVal in
                         let clamped = max(0.0, min(24.0, newVal))
-                        let rounded = applyRounding(clamped)
+                        let rounded = BillableHours.rounded(clamped)
                         let delta = rounded - log.hours
                         log.hours = rounded
                         entry.hours += delta
                         entry.markModified()
                         try? ctx.save()
                     }
-                ), format: .number.precision(.fractionLength(2)))
+                ), format: .number.precision(.fractionLength(0...2)))
                 .keyboardType(.decimalPad)
                 .multilineTextAlignment(.trailing)
                 .frame(maxWidth: 120)
@@ -567,7 +565,7 @@ struct EditEntryView: View {
         } label: {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("\(log.hours, specifier: "%.2f")h")
+                    Text("\(log.hours.hoursText)h")
                         .font(.subheadline).fontWeight(.semibold)
                     if !log.note.isEmpty {
                         Text(log.note)
@@ -762,17 +760,6 @@ struct EditEntryView: View {
         }
     }
 
-    private func applyRounding(_ hours: Double) -> Double {
-        let incrementMinutes: Double
-        switch roundingRaw {
-        case "min5": incrementMinutes = 5
-        case "min10": incrementMinutes = 10
-        default: incrementMinutes = 15
-        }
-        let minutes = hours * 60.0
-        let roundedMinutes = (minutes / incrementMinutes).rounded() * incrementMinutes
-        return max(0.0, min(24.0, roundedMinutes / 60.0))
-    }
 
     private var hasUnsavedChanges: Bool {
         entry.service != initialService ||
@@ -883,7 +870,7 @@ private struct TimerHeaderBlock: View {
                     bumpButton("+30m") { bump(0.5) }
                     bumpButton("+1h") { bump(1.0) }
                     Button {
-                        let add = runningElapsedHours
+                        let add = BillableHours.rounded(runningElapsedHours)
                         hours += add
                         timerStartedAt = nil
                         onChange()
@@ -933,7 +920,7 @@ private struct TimeLogEditor: View {
         Form {
             Section("Add Time") {
                 Stepper(value: $hours, in: 0.25...24, step: 0.25) {
-                    HStack { Text("Hours"); Spacer(); Text("\(hours, specifier: "%.2f")h").monospacedDigit().foregroundStyle(.secondary) }
+                    HStack { Text("Hours"); Spacer(); Text("\(hours.hoursText)h").monospacedDigit().foregroundStyle(.secondary) }
                 }
                 TextField("Note (optional)", text: $note)
             }

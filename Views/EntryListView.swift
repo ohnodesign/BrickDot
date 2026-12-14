@@ -7,11 +7,15 @@ import SwiftData
 /// Single-select base category. Replaces the old "always exclude Quick
 /// Captures, always append a collapsed Done section" behavior - Quick
 /// Captures and Done are now just two more views onto the same list.
+///
+/// `today` is the Franklin Planner page: starred work (a star means "doing it
+/// today") plus starred items finished today, kept on the page checked off.
 enum EntryCategory: String, CaseIterable, Hashable {
-    case all, quickCaptures, done
+    case today, all, quickCaptures, done
 
     var label: String {
         switch self {
+        case .today:         return "Today"
         case .all:           return "All"
         case .quickCaptures: return "Quick Captures"
         case .done:          return "Done"
@@ -37,6 +41,12 @@ enum FilterType: String, CaseIterable, Hashable {
         case .running:    return "Running"
         }
     }
+
+    /// What the filter sheet offers. `overdue` and `dueToday` stay as cases so
+    /// a SavedSearch that stored them still decodes (see `SavedSearch.filters`),
+    /// but due dates now roll forward to today every morning, so overdue never
+    /// matches and "due today" is just "has a date". Starred is today's plan.
+    static var selectable: [FilterType] { allCases.filter { $0 != .overdue && $0 != .dueToday } }
 }
 
 enum SortOption: String, CaseIterable {
@@ -115,6 +125,14 @@ struct EntryListView: View {
     let entries: [Entry]
     var isClientScoped: Bool = false
 
+    /// Home opens on Today; a client page opens on All, since "today" across
+    /// one client is rarely the question there.
+    init(entries: [Entry], isClientScoped: Bool = false) {
+        self.entries = entries
+        self.isClientScoped = isClientScoped
+        _activeCategory = State(initialValue: isClientScoped ? .all : .today)
+    }
+
     @Environment(\.modelContext) private var ctx
     @Environment(\.appTheme) private var theme
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -122,7 +140,8 @@ struct EntryListView: View {
     @Query(sort: \Client.name) private var allClients: [Client]
     @Query(sort: \SavedSearch.createdAt) private var savedSearches: [SavedSearch]
 
-    @State private var activeCategory: EntryCategory = .all
+    @State private var activeCategory: EntryCategory
+    @AppStorage(DailyPlan.plannedKey) private var lastPlannedDay = ""
     // Empty = no constraint (show everything). Each active pill ANDs in an
     // additional requirement — e.g. Starred + Overdue narrows to entries
     // that are both, not the union of the two.
@@ -159,10 +178,18 @@ struct EntryListView: View {
 
     private func entries(in category: EntryCategory) -> [Entry] {
         switch category {
+        case .today:         return entries.filter(isOnToday)
         case .all:           return entries.filter { $0.status != .done }
         case .quickCaptures: return entries.filter { $0.isQuickAdd }
         case .done:          return entries.filter { $0.status == .done }
         }
+    }
+
+    /// On today's page: starred and open, or starred and finished today.
+    private func isOnToday(_ entry: Entry) -> Bool {
+        guard entry.isImportant else { return false }
+        if entry.status != .done { return true }
+        return entry.completedAt.map(cal.isDateInToday) ?? false
     }
 
     private func isOverdue(_ entry: Entry) -> Bool {
@@ -190,7 +217,10 @@ struct EntryListView: View {
     /// The date used for sorting/range-filtering an entry: completion date
     /// for Done, service date otherwise.
     private func relevantDate(_ entry: Entry) -> Date {
-        activeCategory == .done ? (entry.completedAt ?? entry.serviceDate) : entry.serviceDate
+        if activeCategory == .done || (activeCategory == .today && entry.status == .done) {
+            return entry.completedAt ?? entry.serviceDate
+        }
+        return entry.serviceDate
     }
 
     private var effectiveDateRange: ClosedRange<Date>? {
@@ -228,6 +258,14 @@ struct EntryListView: View {
     }
 
     private var sortedFlatEntries: [Entry] {
+        let sorted = sortedBySortOption
+        // Today reads like the paper page: what's left first, the ticked-off
+        // lines underneath.
+        guard activeCategory == .today else { return sorted }
+        return sorted.filter { $0.status != .done } + sorted.filter { $0.status == .done }
+    }
+
+    private var sortedBySortOption: [Entry] {
         switch activeSort {
         case .recent:
             return filteredEntries.sorted { relevantDate($0) > relevantDate($1) }
@@ -301,8 +339,8 @@ struct EntryListView: View {
     /// it, so tapping "Overdue" always shows every overdue entry regardless
     /// of what was filtered before.
     private func apply(_ view: BuiltInView) {
-        activeCategory = .all
-        activeFilters = [view.filter]
+        activeCategory = view.category
+        activeFilters = view.filter.map { [$0] } ?? []
         dateQuickPick = nil
         customDateRange = nil
         selectedClientFilter = nil
@@ -369,6 +407,9 @@ struct EntryListView: View {
                     .font(macSized(Font.subheadline, .title3).weight(.semibold))
                     .foregroundStyle(theme.primaryText)
                     .lineLimit(1)
+                if activeCategory == .today {
+                    todayHeader
+                }
                 toolbarRow
             }
             .padding(.vertical, 4)
@@ -405,7 +446,11 @@ struct EntryListView: View {
             }
         } else {
             Section {
-                if sortedFlatEntries.isEmpty {
+                if sortedFlatEntries.isEmpty && activeCategory == .today {
+                    Text("Nothing starred for today yet.")
+                        .foregroundStyle(.secondary)
+                        .listRowSeparator(.hidden)
+                } else if sortedFlatEntries.isEmpty {
                     Text("Nothing matches the current filters.")
                         .foregroundStyle(.secondary)
                         .listRowSeparator(.hidden)
@@ -435,10 +480,54 @@ struct EntryListView: View {
 
     @ViewBuilder
     private func row(for entry: Entry) -> some View {
-        if activeCategory == .done {
+        if activeCategory == .done || entry.status == .done {
             doneRow(entry)
         } else {
             entryRow(entry)
+        }
+    }
+
+    // MARK: - Today
+
+    /// "2 of 5 done", and — until today is planned on this device — a card
+    /// that opens the morning plan.
+    private var todayHeader: some View {
+        let page = entries(in: .today)
+        let done = page.filter { $0.status == .done }.count
+        let planned = lastPlannedDay == DailyPlan.todayKey
+        return VStack(alignment: .leading, spacing: 8) {
+            if !page.isEmpty {
+                HStack(spacing: 8) {
+                    ProgressView(value: Double(done), total: Double(max(page.count, 1)))
+                        .tint(theme.success)
+                        .frame(maxWidth: 160)
+                    Text("\(done) of \(page.count) done")
+                        .font(macSized(Font.caption, .subheadline).weight(.semibold))
+                        .foregroundStyle(theme.secondaryText)
+                        .monospacedDigit()
+                }
+            }
+            if !isClientScoped {
+                Button {
+                    NotificationCenter.default.post(name: .showDailyPlan, object: nil)
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checklist")
+                        Text(planned ? "Re-plan today" : "Plan your day")
+                            .fontWeight(.semibold)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                    }
+                    .font(macSized(Font.subheadline, .body))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, planned ? 6 : 10)
+                    .foregroundStyle(planned ? theme.secondaryText : theme.accent)
+                    .background(planned ? theme.sidebarBackground : theme.accentLight)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+            }
         }
     }
 
@@ -586,7 +675,7 @@ struct EntryListView: View {
                     if activeCategory != .done {
                         filterGroup("Status") {
                             FlowLayout(spacing: 8) {
-                                ForEach(FilterType.allCases, id: \.self) { filter in
+                                ForEach(FilterType.selectable, id: \.self) { filter in
                                     chip(filter.label, isOn: activeFilters.contains(filter)) {
                                         if activeFilters.contains(filter) {
                                             activeFilters.remove(filter)
@@ -755,7 +844,7 @@ struct EntryListView: View {
     @ViewBuilder
     private func doneRow(_ entry: Entry) -> some View {
         NavigationLink { EditEntryView(entry: entry) } label: {
-            EntryListRow(entry: entry, isOverdue: false)
+            EntryListRow(entry: entry, isOverdue: false, checkedOff: activeCategory == .today)
         }
         .swipeActions(edge: .leading, allowsFullSwipe: false) { leadingSwipe(entry) }
     }
@@ -823,7 +912,7 @@ struct EntryListView: View {
     }
     private func quickPauseAndAdd(_ e: Entry) {
         guard e.timerStartedAt != nil else { return }
-        let elapsed = e.runningElapsedHoursOrZero
+        let elapsed = BillableHours.rounded(e.runningElapsedHoursOrZero)
         e.hours += elapsed
         e.timeLogsList.append(TimeLog(hours: elapsed, entry: e))
         e.timerStartedAt = nil
@@ -907,6 +996,8 @@ private struct DateRangePickerSheet: View {
 private struct EntryListRow: View {
     let entry: Entry
     let isOverdue: Bool
+    /// Finished today, shown on the Today page as a ticked, struck-through line.
+    var checkedOff: Bool = false
     @Environment(\.appTheme) private var theme
 
     /// Amber, matching the app's established "unreviewed capture" color
@@ -954,17 +1045,28 @@ private struct EntryListRow: View {
     private var dateLine: String {
         let created = "Created \(shortDate(entry.createdAt))"
         if entry.status == .done, let completed = entry.completedAt {
-            return "\(created) · Completed \(shortDate(completed))"
+            return "\(created) · Completed \(shortDate(completed)) · \(billsText)"
         } else if let due = entry.dueDate {
-            return "\(created) · Due \(shortDate(due))"
+            return "\(created) · Due \(shortDate(due)) · \(billsText)"
         }
-        return created
+        return "\(created) · \(billsText)"
+    }
+
+    /// Where this line lands on an invoice, at a glance: a shoot bills on its
+    /// date, a brochure "when done" until it is.
+    private var billsText: String {
+        if entry.billOnCompletion && entry.status != .done { return "Bills when done" }
+        return "Bills \(shortDate(entry.billingDate))"
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 5) {
-                if entry.isImportant {
+                if checkedOff {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(theme.success)
+                } else if entry.isImportant {
                     Image(systemName: "star.fill")
                         .font(.caption2)
                         .foregroundStyle(theme.overdue)
@@ -976,6 +1078,8 @@ private struct EntryListRow: View {
                 }
                 Text(headlineText)
                     .font(.body.weight(.semibold))
+                    .strikethrough(checkedOff)
+                    .foregroundStyle(checkedOff ? theme.secondaryText : theme.primaryText)
                     .lineLimit(1)
             }
 
@@ -1008,7 +1112,7 @@ private struct EntryListRow: View {
                     .foregroundStyle(theme.mutedText)
                 Spacer()
                 if entry.hours > 0 {
-                    Text("\(entry.hours, specifier: "%.1f")h")
+                    Text("\(entry.hours.hoursText)h")
                         .font(macSized(Font.caption, .subheadline).weight(.semibold))
                         .foregroundStyle(theme.secondaryText)
                 }

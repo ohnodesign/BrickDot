@@ -122,7 +122,7 @@ private struct LogEntryRow: View {
                      format: .currency(code: Locale.current.currency?.identifier ?? "USD"))
                     .font(.subheadline)
                 if entry.hours > 0 {
-                    Text("\(entry.hours, specifier: "%.1f")h")
+                    Text("\(entry.hours.hoursText)h")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()

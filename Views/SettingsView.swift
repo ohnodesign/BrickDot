@@ -6,7 +6,6 @@ import SwiftData
 // MARK: - Keys used across the app
 enum AppPrefsKey {
     // Time
-    static let roundingIncrement    = "time.roundingIncrement"    // "min5" | "min10" | "min15"
 
     // Appearance
     static let colorScheme          = "appearance.colorScheme"    // "system"|"light"|"dark"
@@ -37,7 +36,6 @@ struct SettingsView: View {
     @State private var nextInvoiceNumber = InvoiceNumberManager.current() ?? ""
 
     // Time
-    @AppStorage(AppPrefsKey.roundingIncrement)  private var roundingRaw = "min15"
 
     // Appearance
     @AppStorage(AppPrefsKey.colorScheme)        private var appearanceRaw = "system"
@@ -54,15 +52,8 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
-            // Time & Appearance
-            Section("Time") {
-                Picker("Rounding (Add Time)", selection: $roundingRaw) {
-                    Text("5 minutes").tag("min5")
-                    Text("10 minutes").tag("min10")
-                    Text("15 minutes").tag("min15")
-                }
-            }
-
+            // Time is always rounded to the quarter hour (BillableHours), so
+            // there is no rounding picker.
             Section("Appearance") {
                 Picker("Theme", selection: $themeRaw) {
                     ForEach(ThemeKey.allCases, id: \.rawValue) { key in
@@ -84,7 +75,7 @@ struct SettingsView: View {
                     }
                 if notificationsEnabled {
                     Toggle("Due today (8:00 AM)", isOn: $notifyDueToday)
-                    Toggle("Overdue items (9:00 AM)", isOn: $notifyOverdue)
+                    Toggle("Plan your day (9:00 AM)", isOn: $notifyOverdue)
                     Toggle("No time logged (6:00 PM)", isOn: $notifyNoTimeLogged)
                     Toggle("COMM needs reply", isOn: $notifyCOMMReply)
                 }
@@ -247,6 +238,7 @@ struct SettingsView: View {
 private struct ServicesSection: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var services: [String] = Constants.services
+    @State private var completionServices: Set<String> = Constants.completionServices
     @State private var newService = ""
     @State private var editingIndex: Int? = nil
     @State private var editingText = ""
@@ -280,6 +272,7 @@ private struct ServicesSection: View {
                             HStack {
                                 Text(svc).font(.subheadline)
                                 Spacer()
+                                billOnButton(svc)
                                 Button {
                                     editingIndex = index
                                     editingText = svc
@@ -330,11 +323,16 @@ private struct ServicesSection: View {
             }
         } footer: {
             if expanded {
-                Text("Tap the pencil to rename. Tap ✕ to delete.")
+                Text("Tap the pencil to rename. Tap ✕ to delete. Tap the date chip to choose whether new entries for that service bill on the service date (e.g. a shoot) or when finished (e.g. a brochure).")
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .revealServicesEditor)) { _ in
             withAnimation { expanded = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .servicesDidChange)) { _ in
+            // Another device's list arrived through iCloud.
+            services = Constants.services
+            completionServices = Constants.completionServices
         }
     }
 
@@ -350,9 +348,43 @@ private struct ServicesSection: View {
         save()
     }
 
+    /// The service's billing-date default for new entries. Existing entries
+    /// keep their own setting.
+    private func billOnButton(_ svc: String) -> some View {
+        let onDone = isCompletion(svc)
+        return Button {
+            if onDone {
+                completionServices = completionServices.filter { $0.caseInsensitiveCompare(svc) != .orderedSame }
+            } else {
+                completionServices.insert(svc)
+            }
+            Constants.completionServices = completionServices
+        } label: {
+            Label(onDone ? "When done" : "Service date",
+                  systemImage: onDone ? "checkmark.seal" : "calendar")
+                .font(.caption2.weight(.semibold))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(Color(.systemGray5)))
+                .foregroundStyle(onDone ? Color.accentColor : .secondary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(svc) bills on \(onDone ? "completion" : "service date")")
+    }
+
+    private func isCompletion(_ svc: String) -> Bool {
+        completionServices.contains { $0.caseInsensitiveCompare(svc) == .orderedSame }
+    }
+
     private func commitEdit(at index: Int) {
         let trimmed = editingText.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty && !services.enumerated().contains(where: { $0.offset != index && $0.element.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+            // A rename carries the billing-date default with it.
+            if isCompletion(services[index]) {
+                completionServices = completionServices.filter { $0.caseInsensitiveCompare(services[index]) != .orderedSame }
+                completionServices.insert(trimmed)
+                Constants.completionServices = completionServices
+            }
             services[index] = trimmed
             save()
         }
@@ -364,6 +396,7 @@ private struct ServicesSection: View {
         Constants.services = services
     }
 }
+
 
 
 // MARK: - Claude Bridge (Mac only)

@@ -285,7 +285,8 @@ struct ClientProfitabilityChartView: View {
 
         var grouped: [String: (amount: Double, hours: Double)] = [:]
         for entry in invoicedEntries {
-            guard entry.serviceDate >= range.start && entry.serviceDate <= range.end else { continue }
+            // Billing date, not invoice date — see CLAUDE.md "Money comes from invoices".
+            guard entry.billingDate >= range.start && entry.billingDate <= range.end else { continue }
             let name = entry.client.flatMap { names[$0.persistentModelID] } ?? "Unknown"
             let existing = grouped[name] ?? (0, 0)
             grouped[name] = (existing.amount + entry.hours * entry.rate + entry.expenseTotal,
@@ -341,7 +342,7 @@ struct ClientProfitabilityChartView: View {
                             Text("·")
                                 .font(.caption2)
                                 .foregroundStyle(.quaternary)
-                            Text(String(format: "%.1fh", client.hours))
+                            Text("\(client.hours.hoursText)h")
                                 .font(.caption2)
                                 .foregroundStyle(.tertiary)
                         }
@@ -435,7 +436,7 @@ struct ServiceHoursChartView: View {
                     .frame(width: 140, height: 140)
                     .overlay {
                         VStack(spacing: 2) {
-                            Text(String(format: "%g", totalHours))
+                            Text(totalHours.hoursText)
                                 .font(.title3.weight(.bold))
                                 .monospacedDigit()
                             Text("hours")
@@ -454,7 +455,7 @@ struct ServiceHoursChartView: View {
                                     .font(.caption)
                                     .lineLimit(1)
                                 Spacer()
-                                Text(String(format: "%gh", slice.hours))
+                                Text("\(slice.hours.hoursText)h")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .monospacedDigit()
