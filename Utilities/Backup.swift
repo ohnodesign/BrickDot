@@ -211,7 +211,11 @@ enum Backup {
 
         for e in payload.entries {
             let key = e.clientName.lowercased()
-            guard let client = clientIndex[key] else { throw BackupError.missingClientForEntry(e.clientName) }
+            // An entry with no client is exported under the placeholder name
+            // "Unknown", which matches no client in the file. It used to throw
+            // and abort the whole restore — 5 such entries blocked all 643 in
+            // the 2026-12-14 backup. Restore it without a client instead.
+            let client: Client? = clientIndex[key]
 
             let dedupKey = entryDeduplicationKey(e.clientName, e.serviceDate, e.service, e.detail, e.hours)
             if existingEntryKeys.contains(dedupKey) { continue }
@@ -285,9 +289,11 @@ enum Backup {
 
         for e in payload.entries {
             let key = e.clientName.lowercased()
-            guard let client = clientIndex[key] else {
-                throw BackupError.missingClientForEntry(e.clientName)
-            }
+            // An entry with no client is exported under the placeholder name
+            // "Unknown", which matches no client in the file. It used to throw
+            // and abort the whole restore — 5 such entries blocked all 643 in
+            // the 2026-12-14 backup. Restore it without a client instead.
+            let client: Client? = clientIndex[key]
 
             let dedupKey = entryDeduplicationKey(e.clientName, e.serviceDate, e.service, e.detail, e.hours)
             if existingEntryKeys.contains(dedupKey) { continue }
