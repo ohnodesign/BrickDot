@@ -66,7 +66,7 @@ enum StoreMode: String {
         case .inMemory:
             return "BrickDot couldn't open its database and is running on a temporary one. Anything entered now is lost on quit. Your data is safe in iCloud — quit and reopen to try again."
         case .debugIsolated:
-            return "This build runs on a separate copy seeded from your latest backup, with iCloud off. Nothing here reaches your real data, your other devices or your backups."
+            return "This build runs on a separate copy of your data, taken the first time it ran, with iCloud off. Nothing here reaches your real data, your other devices or your backups."
         }
     }
 
@@ -95,6 +95,29 @@ enum StoreLocation {
         #else
         return false
         #endif
+    }
+
+    /// Set once the Debug store has been copied from the real one. Delete it
+    /// to take a fresh copy on the next Debug launch.
+    static let debugCopiedKey = "debug.storeCopiedAt"
+
+    /// A SQLite store is the file plus its -wal and -shm journals and, when
+    /// large values are stored externally, a hidden `.<name>_SUPPORT` folder.
+    static func storeFiles(of url: URL) -> [URL] {
+        let dir = url.deletingLastPathComponent()
+        let name = url.deletingPathExtension().lastPathComponent
+        return [
+            url,
+            URL(fileURLWithPath: url.path + "-wal"),
+            URL(fileURLWithPath: url.path + "-shm"),
+            dir.appendingPathComponent(".\(name)_SUPPORT", isDirectory: true)
+        ]
+    }
+
+    static func removeDebugStoreFiles() {
+        for file in storeFiles(of: debugStoreURL) {
+            try? FileManager.default.removeItem(at: file)
+        }
     }
 
     static var debugStoreURL: URL {

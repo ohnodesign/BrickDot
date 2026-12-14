@@ -298,8 +298,12 @@ Entries have vanished more than once with nothing left to say why. Four guards:
 - **Debug builds don't touch real data.** Debug entitlements sync against
   CloudKit's *development* environment while the installed app uses
   *production*, and both used to open the same local file. A Debug build now
-  opens `Application Support/BrickDot-Debug.store` with iCloud off, seeded once
-  from the latest auto-backup, and writes no backups. To run a Debug build
+  opens `Application Support/BrickDot-Debug.store` with iCloud off and writes no
+  backups. On its first run it is a file copy of the real store (plus -wal,
+  -shm and `.default_SUPPORT`), recorded in `debug.storeCopiedAt`; delete that
+  key to take a fresh copy. If the copy fails or won't open, it starts empty and
+  seeds from the latest auto-backup instead (which holds no time logs, invoices
+  or profile). Seeding from the backup alone came up empty on its first run. To run a Debug build
   against the real store on purpose, set `debug.useRealStore` to true in
   UserDefaults (`defaults write ohnodesign.BrickDot debug.useRealStore -bool YES`
   for a non-sandboxed run; in the Catalyst sandbox use the app's container).
