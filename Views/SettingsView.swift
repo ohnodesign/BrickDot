@@ -209,6 +209,9 @@ struct SettingsView: View {
             try modelContext.delete(model: EntryTemplate.self)
             try modelContext.delete(model: Client.self)
             try modelContext.save()
+            // A deliberate wipe: don't flag it as lost data, and let backups
+            // resume once new work goes in.
+            StoreWatch.shared.acceptCurrentCount()
             alertTitle = "Reset Complete"
             alertMessage = "All data has been deleted.\n\nA safety backup was saved to:\n\(backupURL.lastPathComponent)"
             showAlert = true
