@@ -308,6 +308,24 @@ Entries have vanished more than once with nothing left to say why. Four guards:
   UserDefaults (`defaults write ohnodesign.BrickDot debug.useRealStore -bool YES`
   for a non-sandboxed run; in the Catalyst sandbox use the app's container).
 
+## Moving to the production iCloud environment (2026-12-14)
+
+Until 2026-12-14 every build that ever ran (Mac and iPhone) was a Debug build
+run from Xcode, so all real work synced through CloudKit's **development**
+environment. The first release build synced against **production**, which was
+empty, and came up blank; its first export failed with Cocoa error 134301
+(persistent history token expired) and the local copy was reset.
+
+The move: `StoreCopyImport` (in `Utilities/Backup.swift`) copies every model
+from the Mac's `BrickDot-Debug.store` (a full file copy of the real store) into
+the real store, once, from Settings › "Bring In My Data". It is offered only in
+a release build, on an empty real store, with the copy on disk, and records
+`storeCopyImport.doneAt`. The source is copied to a temp folder and opened from
+there. The production CloudKit schema has to be deployed from the CloudKit
+Console before production accepts the upload. After that, the iPhone moves by
+deleting the Debug-installed app and installing a release build (TestFlight),
+which downloads from production.
+
 ## Billing records vs work entries
 
 QuickBooks invoice CSVs import as `Entry` rows so an invoice can be opened and

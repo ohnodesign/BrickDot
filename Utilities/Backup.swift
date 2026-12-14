@@ -375,3 +375,227 @@ enum Backup {
 private extension String {
     var nonEmpty: String? { isEmpty ? nil : self }
 }
+
+// MARK: - One-time import from the Debug store copy
+
+/// Copies everything from the Mac's Debug store (`BrickDot-Debug.store`) into
+/// the real store, once.
+///
+/// Why this exists: until 2026-12-14 every build that ever ran — the Mac app
+/// and the iPhone app — was a Debug build run from Xcode, so all real work was
+/// synced through CloudKit's *development* environment. The first release
+/// build synced against *production*, which was empty, and came up blank. The
+/// Debug store holds a full file copy of the real store taken that afternoon,
+/// so this moves it across, and CloudKit then uploads it to production.
+///
+/// Unlike a JSON backup this carries everything: time logs, subtasks, invoices
+/// and their line items, templates, saved searches and the profile. The source
+/// is copied to a temporary folder first and opened from there, so the Debug
+/// store itself is never touched.
+enum StoreCopyImport {
+    static let doneKey = "storeCopyImport.doneAt"
+
+    static var sourceURL: URL { StoreLocation.debugStoreURL }
+
+    struct Report {
+        var clients = 0, entries = 0, timeLogs = 0, subtasks = 0
+        var invoices = 0, templates = 0, savedSearches = 0
+        var profile = false
+
+        var summary: String {
+            "\(entries) entries, \(timeLogs) time logs, \(subtasks) subtasks, \(clients) clients, \(invoices) invoices, \(templates) templates, \(savedSearches) saved searches\(profile ? " and your profile" : "")"
+        }
+    }
+
+    enum ImportError: LocalizedError {
+        case notRealStore, noSource, alreadyHasWork(Int)
+
+        var errorDescription: String? {
+            switch self {
+            case .notRealStore:
+                return "This only runs in the installed app, on your real data."
+            case .noSource:
+                return "There's no test copy on this Mac to bring in."
+            case .alreadyHasWork(let n):
+                return "BrickDot already has \(n) entries, so nothing was imported — importing on top would make duplicates."
+            }
+        }
+    }
+
+    /// Entries a person made, ignoring the first-run starter rows.
+    static func workEntryCount(_ ctx: ModelContext) -> Int {
+        ((try? ctx.fetch(FetchDescriptor<Entry>())) ?? []).filter { $0.setupAction == nil }.count
+    }
+
+    /// Whether to offer the import: the real store, empty, with a copy on disk,
+    /// and not already done.
+    static func isAvailable(ctx: ModelContext) -> Bool {
+        guard StoreMode.current.isRealStore,
+              UserDefaults.standard.object(forKey: doneKey) == nil,
+              FileManager.default.fileExists(atPath: sourceURL.path) else { return false }
+        return workEntryCount(ctx) == 0
+    }
+
+    @MainActor
+    static func run(into ctx: ModelContext) throws -> Report {
+        guard StoreMode.current.isRealStore else { throw ImportError.notRealStore }
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: sourceURL.path) else { throw ImportError.noSource }
+        let existing = workEntryCount(ctx)
+        guard existing == 0 else { throw ImportError.alreadyHasWork(existing) }
+
+        // Open a throwaway copy of the source, never the Debug store itself.
+        let tmp = fm.temporaryDirectory.appendingPathComponent("BrickDotImport-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+        let tmpStore = tmp.appendingPathComponent("Source.store")
+        for (src, dst) in zip(StoreLocation.storeFiles(of: sourceURL), StoreLocation.storeFiles(of: tmpStore))
+            where fm.fileExists(atPath: src.path) {
+            try fm.copyItem(at: src, to: dst)
+        }
+        let schema = ctx.container.schema
+        let sourceConfig = ModelConfiguration("ImportSource", schema: schema, url: tmpStore, cloudKitDatabase: .none)
+        let sourceContainer = try ModelContainer(for: schema, configurations: [sourceConfig])
+        let src = ModelContext(sourceContainer)
+
+        StoreEventLog.record("storeCopyImportStarted", "from \(sourceURL.path)")
+        var report = Report()
+
+        // The first-run starter rows the empty store gave itself.
+        for starter in try ctx.fetch(FetchDescriptor<Entry>()) where starter.setupAction != nil {
+            ctx.delete(starter)
+        }
+
+        // Every object is inserted before its relationships are set, and
+        // relationships are matched by the source's persistentModelID.
+        var clients: [PersistentIdentifier: Client] = [:]
+        for c in try src.fetch(FetchDescriptor<Client>()) {
+            let n = Client(name: c.name, rate: c.rate, colorIndex: c.colorIndex)
+            ctx.insert(n)
+            n.shortcode = c.shortcode
+            n.contactName = c.contactName
+            n.address = c.address
+            n.phone = c.phone
+            n.businessPhone = c.businessPhone
+            n.email = c.email
+            clients[c.persistentModelID] = n
+            report.clients += 1
+        }
+        func client(_ c: Client?) -> Client? { c.flatMap { clients[$0.persistentModelID] } }
+
+        var invoices: [PersistentIdentifier: Invoice] = [:]
+        for i in try src.fetch(FetchDescriptor<Invoice>()) {
+            let n = Invoice(title: i.title, number: i.number, createdAt: i.createdAt, isImported: i.isImported)
+            ctx.insert(n)
+            n.sortIndex = i.sortIndex
+            n.client = client(i.client)
+            invoices[i.persistentModelID] = n
+            report.invoices += 1
+        }
+
+        var entries: [PersistentIdentifier: Entry] = [:]
+        for e in try src.fetch(FetchDescriptor<Entry>()) where e.setupAction == nil {
+            let n = Entry(serviceDate: e.serviceDate,
+                          service: e.service,
+                          detail: e.detail,
+                          hours: e.hours,
+                          rate: e.rate,
+                          timerStartedAt: e.timerStartedAt,
+                          createdAt: e.createdAt,
+                          completedAt: e.completedAt,
+                          isImportant: e.isImportant,
+                          notes: e.notes,
+                          dueDate: e.dueDate,
+                          billOnCompletion: e.billOnCompletion)
+            ctx.insert(n)
+            n.statusRaw = e.statusRaw
+            n.isQuickAdd = e.isQuickAdd
+            n.autoStarredOn = e.autoStarredOn
+            n.isBillingRecord = e.isBillingRecord
+            n.expenseAmount = e.expenseAmount
+            n.expenseMarkup = e.expenseMarkup
+            n.expenseMarkupIsPercent = e.expenseMarkupIsPercent
+            n.commChannel = e.commChannel
+            n.commDirection = e.commDirection
+            n.commContact = e.commContact
+            n.client = client(e.client)
+            n.invoice = e.invoice.flatMap { invoices[$0.persistentModelID] }
+            entries[e.persistentModelID] = n
+            report.entries += 1
+        }
+
+        for t in try src.fetch(FetchDescriptor<TimeLog>()) {
+            guard let parent = t.entry.flatMap({ entries[$0.persistentModelID] }) else { continue }
+            let n = TimeLog(addedAt: t.addedAt, hours: t.hours, note: t.note)
+            ctx.insert(n)
+            n.entry = parent
+            report.timeLogs += 1
+        }
+
+        for s in try src.fetch(FetchDescriptor<Subtask>()) {
+            guard let parent = s.parent.flatMap({ entries[$0.persistentModelID] }) else { continue }
+            let n = Subtask(title: s.title, hours: s.hours, isDone: s.isDone,
+                            completedAt: s.completedAt, createdAt: s.createdAt)
+            ctx.insert(n)
+            n.parent = parent
+            report.subtasks += 1
+        }
+
+        var templates: [PersistentIdentifier: EntryTemplate] = [:]
+        for t in try src.fetch(FetchDescriptor<EntryTemplate>()) {
+            let n = EntryTemplate(name: t.name, service: t.service, detail: t.detail,
+                                  notes: t.notes, defaultHours: t.defaultHours, createdAt: t.createdAt)
+            ctx.insert(n)
+            n.client = client(t.client)
+            templates[t.persistentModelID] = n
+            report.templates += 1
+        }
+        for s in try src.fetch(FetchDescriptor<TemplateSubtask>()) {
+            guard let parent = s.template.flatMap({ templates[$0.persistentModelID] }) else { continue }
+            let n = TemplateSubtask(title: s.title, isCompleted: s.isCompleted, order: s.order)
+            ctx.insert(n)
+            n.template = parent
+        }
+
+        for s in try src.fetch(FetchDescriptor<SavedSearch>()) {
+            let n = SavedSearch(name: s.name, category: .all, filters: [], dateQuickPick: nil,
+                                customDateRange: nil, client: nil, sort: .recent)
+            ctx.insert(n)
+            n.categoryRaw = s.categoryRaw
+            n.filterRaws = s.filterRaws
+            n.dateQuickPickRaw = s.dateQuickPickRaw
+            n.customDateStart = s.customDateStart
+            n.customDateEnd = s.customDateEnd
+            n.sortRaw = s.sortRaw
+            n.createdAt = s.createdAt
+            n.client = client(s.client)
+            report.savedSearches += 1
+        }
+
+        if let p = try src.fetch(FetchDescriptor<UserProfile>()).first {
+            let n: UserProfile
+            if let existingProfile = try ctx.fetch(FetchDescriptor<UserProfile>()).first {
+                n = existingProfile
+            } else {
+                n = UserProfile()
+                ctx.insert(n)
+            }
+            n.displayName = p.displayName
+            n.companyName = p.companyName
+            n.email = p.email
+            n.phone = p.phone
+            n.addressLine1 = p.addressLine1
+            n.addressLine2 = p.addressLine2
+            n.city = p.city
+            n.state = p.state
+            n.zip = p.zip
+            n.logoData = p.logoData
+            report.profile = true
+        }
+
+        try ctx.save()
+        UserDefaults.standard.set(Date(), forKey: doneKey)
+        StoreEventLog.record("storeCopyImported", report.summary)
+        return report
+    }
+}

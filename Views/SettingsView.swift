@@ -30,6 +30,8 @@ struct SettingsView: View {
     @State private var alertMessage = ""
     @State private var showAlert = false
     @State private var showResetConfirmation = false
+    @State private var showStoreCopyConfirmation = false
+    @State private var storeCopyAvailable = false
 
     @State private var apiKey = AIService.apiKey
 
@@ -52,6 +54,19 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            // Shown only in the installed app, on an empty real store, with
+            // the Mac's test copy on disk — see StoreCopyImport.
+            if storeCopyAvailable {
+                Section {
+                    Button("Bring In My Data") { showStoreCopyConfirmation = true }
+                        .font(.headline)
+                } header: {
+                    Text("Move your data to iCloud")
+                } footer: {
+                    Text("Copies everything from this Mac's test copy of BrickDot (entries, time logs, invoices, clients, templates and your profile) into this app, which then uploads it to iCloud. Do this once, on this Mac only.")
+                }
+            }
+
             // Time is always rounded to the quarter hour (BillableHours), so
             // there is no rounding picker.
             Section("Appearance") {
@@ -152,6 +167,11 @@ struct SettingsView: View {
         } message: {
             Text(alertMessage)
         }
+        .onAppear { storeCopyAvailable = StoreCopyImport.isAvailable(ctx: modelContext) }
+        .confirmationDialog("Bring in everything from this Mac's test copy? Do this only once, and only on this Mac.", isPresented: $showStoreCopyConfirmation, titleVisibility: .visible) {
+            Button("Bring In My Data") { performStoreCopyImport() }
+            Button("Cancel", role: .cancel) { }
+        }
         .confirmationDialog("Delete all clients, entries, and related data? This cannot be undone.", isPresented: $showResetConfirmation, titleVisibility: .visible) {
             Button("Delete Everything", role: .destructive) { performReset() }
             Button("Cancel", role: .cancel) { }
@@ -187,6 +207,20 @@ struct SettingsView: View {
             alertMessage = error.localizedDescription
             showAlert = true
         }
+    }
+
+    private func performStoreCopyImport() {
+        do {
+            let report = try StoreCopyImport.run(into: modelContext)
+            storeCopyAvailable = false
+            StoreWatch.shared.acceptCurrentCount()
+            alertTitle = "Your Data Is Back"
+            alertMessage = "Brought in \(report.summary). Leave BrickDot open for a few minutes while it uploads to iCloud."
+        } catch {
+            alertTitle = "Nothing Was Imported"
+            alertMessage = error.localizedDescription
+        }
+        showAlert = true
     }
 
     private func performReset() {
