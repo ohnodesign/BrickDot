@@ -60,7 +60,7 @@ enum AutoBackup {
         case .cloudKit, .localOnly:
             break
         }
-        guard let count = try? ctx.fetchCount(FetchDescriptor<Entry>()) else {
+        guard let count = StoreCount.entries(ctx) else {
             return "BrickDot couldn't read its entries, so no backup was taken."
         }
         if count == 0 {
@@ -83,7 +83,7 @@ enum AutoBackup {
 
     private static let lastBackupEntryCountKey = "backup.lastEntryCount"
     private static var lastBackupEntryCount: Int? {
-        UserDefaults.standard.object(forKey: lastBackupEntryCountKey) as? Int
+        StoreCount.stored(lastBackupEntryCountKey)
     }
 
     @MainActor
@@ -98,7 +98,8 @@ enum AutoBackup {
             }
             return
         }
-        let entryCount = (try? ctx.fetchCount(FetchDescriptor<Entry>())) ?? 0
+        // refusalReason has just counted successfully, so this succeeds too.
+        let entryCount = StoreCount.entries(ctx) ?? 0
 
         // Capture the data on the current thread (ModelContext is not Sendable)
         let data: Data

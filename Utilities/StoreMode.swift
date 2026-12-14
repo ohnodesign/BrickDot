@@ -185,6 +185,31 @@ enum StoreEventLog {
     }
 }
 
+// MARK: - Safe counting
+
+/// Entry counts for the safety checks, with failures kept as failures.
+///
+/// `fetchCount` doesn't always throw when Core Data can't count: it can hand
+/// back `NSNotFound` (Int.max, 9223372036854775807), most likely while CloudKit
+/// is setting up or resetting. That number was stored as the "last known
+/// count" on 2026-12-14, and the next real count of 638 then read as a
+/// catastrophic drop. Anything outside a plausible range is treated as "could
+/// not count", both when counting and when reading a stored value back.
+enum StoreCount {
+    static let plausible = 0..<10_000_000
+
+    static func entries(_ ctx: ModelContext) -> Int? {
+        guard let n = try? ctx.fetchCount(FetchDescriptor<Entry>()), plausible.contains(n) else { return nil }
+        return n
+    }
+
+    /// A count previously saved under `key`, or nil if missing or implausible.
+    static func stored(_ key: String) -> Int? {
+        guard let n = UserDefaults.standard.object(forKey: key) as? Int, plausible.contains(n) else { return nil }
+        return n
+    }
+}
+
 // MARK: - Watch
 
 /// Watches the open store while the app runs: logs CloudKit mirroring events
@@ -268,15 +293,12 @@ final class StoreWatch: ObservableObject {
     func checkCount(reason: String) {
         guard let container, StoreMode.current != .inMemory else { return }
         let ctx = container.mainContext
-        let now: Int
-        do {
-            now = try ctx.fetchCount(FetchDescriptor<Entry>())
-        } catch {
-            StoreEventLog.record("countFailed", "\(reason): \(error.localizedDescription)")
+        guard let now = StoreCount.entries(ctx) else {
+            StoreEventLog.record("countFailed", reason)
             return
         }
         let defaults = UserDefaults.standard
-        let before = defaults.object(forKey: countKey) as? Int
+        let before = StoreCount.stored(countKey)
 
         if let before, before >= 5, now <= before / 2 {
             StoreEventLog.record("entryCountDrop", "\(before) → \(now) after \(reason)")
@@ -295,7 +317,7 @@ final class StoreWatch: ObservableObject {
 
     /// The last entry count the watch accepted as normal, for backup guards.
     var lastKnownEntryCount: Int? {
-        UserDefaults.standard.object(forKey: countKey) as? Int
+        StoreCount.stored(countKey)
     }
 
     /// Accept the current count as the new normal, for a deliberate delete
@@ -305,8 +327,10 @@ final class StoreWatch: ObservableObject {
         StoreEventLog.record("dropAccepted", "user confirmed the smaller store is intended")
         dropWarning = nil
         AutoBackup.acceptSmallerStore()
-        if let now = try? container.mainContext.fetchCount(FetchDescriptor<Entry>()) {
+        if let now = StoreCount.entries(container.mainContext) {
             UserDefaults.standard.set(now, forKey: countKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: countKey)
         }
     }
 }
