@@ -73,9 +73,20 @@ struct BrickDotApp: App {
             return try! ModelContainer(for: schema, configurations: [memoryConfig])
         }
 
-        let cloudConfig = ModelConfiguration(
-            cloudKitDatabase: .automatic
-        )
+        // On the Mac the real store is a private file (StoreLocation.realStoreURL),
+        // not the shared default.store; elsewhere it's the default location.
+        let realURL = StoreLocation.realStoreURL
+        let startsFresh = realURL.map { !FileManager.default.fileExists(atPath: $0.path) } ?? false
+        if startsFresh {
+            // A brand-new file starts empty and fills from iCloud. Forget the
+            // old count so that isn't reported as entries disappearing.
+            UserDefaults.standard.removeObject(forKey: StoreLocation.realCountKey)
+            StoreEventLog.record("storeCreated", "new store at \(realURL?.path ?? "?"); downloading from iCloud")
+        }
+
+        let cloudConfig = realURL.map {
+            ModelConfiguration(schema: schema, url: $0, cloudKitDatabase: .automatic)
+        } ?? ModelConfiguration(cloudKitDatabase: .automatic)
 
         // Try CloudKit-enabled store first
         do {
@@ -98,7 +109,9 @@ struct BrickDotApp: App {
         // A schema mistake (e.g. a relationship with no inverse) lands here
         // and silently disables sync app-wide, so the flag is only cleared
         // by an actual CloudKit success above — never blindly on launch.
-        let localConfig = ModelConfiguration(cloudKitDatabase: .none)
+        let localConfig = realURL.map {
+            ModelConfiguration(schema: schema, url: $0, cloudKitDatabase: .none)
+        } ?? ModelConfiguration(cloudKitDatabase: .none)
         do {
             let container = try ModelContainer(for: schema, configurations: [localConfig])
             UserDefaults.standard.set(true, forKey: "cloudkit.fallbackToLocal")
@@ -144,7 +157,7 @@ struct BrickDotApp: App {
         guard defaults.object(forKey: StoreLocation.debugCopiedKey) == nil else { return }
 
         let fm = FileManager.default
-        let real = ModelConfiguration(cloudKitDatabase: .none).url
+        let real = StoreLocation.realStoreURL ?? ModelConfiguration(cloudKitDatabase: .none).url
         guard fm.fileExists(atPath: real.path) else {
             StoreEventLog.record("debugCopySkipped", "no real store at \(real.path)")
             return

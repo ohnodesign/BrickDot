@@ -326,6 +326,20 @@ Console before production accepts the upload. After that, the iPhone moves by
 deleting the Debug-installed app and installing a release build (TestFlight),
 which downloads from production.
 
+### The Mac's private store file (2026-12-15)
+
+The Mac app is not sandboxed, so SwiftData's default store is
+`~/Library/Application Support/default.store`, a name every unsandboxed
+SwiftData app on the Mac shares, and that file also carried sync bookkeeping
+from the development-environment era. Its iCloud sync failed twice after the
+move (export 134301, then import "The file couldn't be opened"), and each
+failure reset the local copy; on 2026-12-15 the Mac came up empty while the
+iPhone was fine. On Mac Catalyst the real store is now
+`Application Support/BrickDot/BrickDot.store` (`StoreLocation.realStoreURL`);
+a new file starts empty, logs `storeCreated`, and downloads from iCloud.
+iPhone/iPad keep the default location (already sandboxed). The old
+`default.store` is left alone, never deleted by the app.
+
 ## Billing records vs work entries
 
 QuickBooks invoice CSVs import as `Entry` rows so an invoice can be opened and

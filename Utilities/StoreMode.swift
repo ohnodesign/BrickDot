@@ -120,6 +120,35 @@ enum StoreLocation {
         }
     }
 
+    /// The real store's own file on the Mac: `Application Support/BrickDot/BrickDot.store`.
+    ///
+    /// The Mac app isn't sandboxed, so SwiftData's default — `default.store`,
+    /// directly in `~/Library/Application Support` — is a file any other
+    /// unsandboxed SwiftData app on the Mac opens too. That file also carried
+    /// months of sync bookkeeping from CloudKit's development environment. On
+    /// 2026-12-14/15 its iCloud sync failed twice (export 134301, then "The file
+    /// couldn't be opened" on import) and each failure reset the local copy,
+    /// the second time leaving the Mac empty. Since 2026-12-15 the Mac uses this
+    /// private file instead, which started empty and downloaded from iCloud.
+    /// The old `default.store` is left untouched.
+    ///
+    /// nil on iPhone/iPad, where the default location is already inside the
+    /// app's own sandbox, so nothing moves there.
+    static var realStoreURL: URL? {
+        #if targetEnvironment(macCatalyst)
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let dir = base.appendingPathComponent("BrickDot", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("BrickDot.store")
+        #else
+        return nil
+        #endif
+    }
+
+    /// Where StoreWatch keeps the last accepted entry count for the real store.
+    static let realCountKey = "store.lastEntryCount.real"
+
     static var debugStoreURL: URL {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
@@ -230,7 +259,7 @@ final class StoreWatch: ObservableObject {
     private init() {}
 
     private var countKey: String {
-        "store.lastEntryCount.\(StoreMode.current.isRealStore ? "real" : StoreMode.current.rawValue)"
+        StoreMode.current.isRealStore ? StoreLocation.realCountKey : "store.lastEntryCount.\(StoreMode.current.rawValue)"
     }
 
     func start(container: ModelContainer) {
